@@ -24,7 +24,7 @@ const int kLinkEpoch = 1;
 /// The x0x `major.minor` line [kLinkEpoch] was last reviewed against.
 /// After bumping x0x: read its release notes, bump [kLinkEpoch] if old
 /// and new cannot sync, then set this to the new line.
-const String kLinkEpochReviewedX0x = '0.50';
+const String kLinkEpochReviewedX0x = '0.57';
 
 /// Breaks a link made under an older [kLinkEpoch] and remembers that
 /// the user still has to be told.

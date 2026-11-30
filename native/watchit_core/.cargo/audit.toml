@@ -13,6 +13,16 @@ ignore = [
   # Clears when alloy moves to k256 0.14 AND evmlib#22 lands. Impact low:
   # local software-wallet signing on a desktop; Trezor signs on-device.
   "RUSTSEC-2026-0387",
+  # curve25519-dalek 4.1.3, wrong scalar-multiplication results in the
+  # AVX-512 backend (2026-11-29; fixed in 5.1.0). Not reachable here: in
+  # 4.0.0–4.1.3 that backend is compiled only by a NIGHTLY rustc (its
+  # build.rs sets cfg(nightly)); W@tch and its CI build on stable. The
+  # crate is in the tree only through x25519-dalek 2.0.1 (our pairing
+  # seal and saorsa-transport), and the advisory states x25519's x-only
+  # multiplication is unaffected. Clears when saorsa-transport moves to
+  # x25519-dalek 3 (curve25519-dalek 5) and our own dep follows.
+  # Do not build releases with a nightly toolchain while this is listed.
+  "RUSTSEC-2026-0620",
   # (RUSTSEC-2026-0459 on libsqlite3-sys 0.30.1 was accepted 2026-11-09 and
   # cleared 2026-11-23 when x0x 0.49.1 moved the graph to rusqlite 0.41.)
   # (RUSTSEC-2026-0367/0368/0369 on zip 2.x were accepted 2026-10-25 and

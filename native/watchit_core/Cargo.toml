@@ -192,11 +192,14 @@ tracing-android = "0.2"
 # negotiated per peer — 0.5.x peers keep the old wire). ant-quic stays
 # 0.29.0. Synced both ways with 0.48.1 and 0.49.1 devservers on one host
 # (2026-11-27), so kLinkEpoch was not bumped.
-# GIT TAG, not crates.io: upstream had not published 0.50.x to crates.io
-# on 2026-11-27 (its publish job was new and waiting). Change back to
-# `x0x = "0.50.1"` (or newer) once crates.io has it.
+# 0.57.0 (2026-11-30, crates.io again): Leaf inbound topic filter for
+# batched control frames (#2255), upload cap (#2256 — set in
+# x0x_tune::network_config, the library default is "measure only"),
+# ant-quic 0.34.0, saorsa-gossip 0.7.4. Synced both ways with 0.50.1
+# (alpha.131) and 0.48.1 devservers on one host (2026-11-30), so
+# kLinkEpoch was not bumped.
 # Pin a release, never git main.
-x0x = { git = "https://github.com/saorsa-labs/x0x", tag = "v0.50.1" }
+x0x = "0.57.0"
 # CancellationToken for the mywatch heartbeat/watch task (already in the
 # x0x tree, so free on desktop).
 tokio-util = "0.7"

@@ -138,8 +138,41 @@ pub(crate) fn network_config() -> x0x::network::NetworkConfig {
     }
     x0x::network::NetworkConfig {
         relay_service_enabled: serve,
+        max_upload_mbps: Some(max_upload_mbps()),
         ..Default::default()
     }
+}
+
+/// Upload cap for the My W@tch agents, in megabits per second.
+///
+/// x0x 0.54 added `NetworkConfig::max_upload_mbps`, but the library
+/// default is `None` = measure only; only the x0xd daemon resolves a
+/// Leaf to 3.0 Mbps by itself. W@tch sets the same 3.0 here. Under the
+/// cap x0x never delays membership or revocation traffic, makes the
+/// device's own publishes and direct messages (sync docs, artwork
+/// chunks) wait at most 250 ms and never drops them, and holds back
+/// traffic forwarded for other peers. An idle W@tch agent uploads about
+/// 0.04 Mbps (2026-11-29 measurement), so the cap is a ceiling for bad
+/// moments on the mesh, not a saving in normal use.
+/// `WATCHIT_X0X_MAX_UPLOAD_MBPS` overrides it; `0` turns the cap off.
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+))]
+fn max_upload_mbps() -> f64 {
+    let mbps = std::env::var("WATCHIT_X0X_MAX_UPLOAD_MBPS")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| x0x::network::upload_cap::validate_max_upload_mbps(Some(*v)).is_ok())
+        .unwrap_or(x0x::network::upload_cap::DEFAULT_LEAF_MAX_UPLOAD_MBPS);
+    if mbps > 0.0 {
+        tracing::info!("x0x upload cap {mbps} Mbps");
+    } else {
+        tracing::info!("x0x upload cap OFF by env");
+    }
+    mbps
 }
 
 #[cfg(all(
@@ -188,6 +221,24 @@ mod tests {
         std::env::set_var("WATCHIT_X0X_RELAY_SERVICE", "1");
         assert!(network_config().relay_service_enabled);
         std::env::remove_var("WATCHIT_X0X_RELAY_SERVICE");
+    }
+
+    /// The upload cap is set explicitly (the library default is no cap);
+    /// the env var overrides it, `0` turns it off, and a value x0x
+    /// would refuse keeps the default.
+    #[test]
+    fn upload_cap_defaults_to_three_mbps_with_env_override() {
+        std::env::remove_var("WATCHIT_X0X_MAX_UPLOAD_MBPS");
+        assert_eq!(network_config().max_upload_mbps, Some(3.0));
+        std::env::set_var("WATCHIT_X0X_MAX_UPLOAD_MBPS", "1.5");
+        assert_eq!(network_config().max_upload_mbps, Some(1.5));
+        std::env::set_var("WATCHIT_X0X_MAX_UPLOAD_MBPS", "0");
+        assert_eq!(network_config().max_upload_mbps, Some(0.0));
+        for bad in ["-1", "nonsense", "0.0001"] {
+            std::env::set_var("WATCHIT_X0X_MAX_UPLOAD_MBPS", bad);
+            assert_eq!(network_config().max_upload_mbps, Some(3.0), "{bad}");
+        }
+        std::env::remove_var("WATCHIT_X0X_MAX_UPLOAD_MBPS");
     }
 }
 
