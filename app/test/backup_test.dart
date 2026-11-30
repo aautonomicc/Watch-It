@@ -844,6 +844,36 @@ void main() {
       expect(find.text('Set up the wallet'), findsNothing);
     });
 
+    testWidgets('a failed automatic backup shows its reason until '
+        'dismissed', (tester) async {
+      fake.backupStatus = {
+        'configured': true,
+        'pointer': 'aa' * 32,
+        'last': null,
+        'job': null,
+      };
+      BackupFollowService.autoFailure.value = const AutoBackupFailure(
+        'Insufficient tokens to pay for quotes. Have: 0 atto, '
+        'need: 514836038085937500 atto',
+        1794000000000,
+      );
+      addTearDown(() => BackupFollowService.autoFailure.value = null);
+      final screenService = BackupService(
+        api: BackupApi(base: FakeEmbeddedHttp.base, token: 't'),
+      );
+      await tester.pumpWidget(MaterialApp(
+        theme: wiTheme(WiTokens.dark, brightness: Brightness.dark),
+        home: BackupScreen(service: screenService),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('The automatic backup on'), findsOneWidget);
+      expect(find.textContaining('0.514836 ANT'), findsOneWidget);
+      expect(find.textContaining('Insufficient tokens'), findsOneWidget);
+      BackupFollowService.autoFailure.value = null;
+      await tester.pumpAndSettle();
+      expect(find.textContaining('The automatic backup on'), findsNothing);
+    });
+
     testWidgets('the automatic-backup switch persists the opt-in',
         (tester) async {
       fake.backupStatus = {

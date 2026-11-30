@@ -20,7 +20,7 @@ a marathon.
 Think the Plex / Emby experience —
 poster-wall library, rich metadata, resume-watching — but **with no server to install**.
 W@tch is client-only: your media library is one or more lists of files stored
-privately on the decentralized [Autonomi](https://github.com/WithAutonomi/ant-client)
+privately on the decentralized [Autonomi](https://gitlab.com/autonomi/ant-client)
 network, streamed on demand or downloaded for offline watching. And since
 alpha.55 W@tch **uploads too**: the desktop app's Upload page takes whole
 folders of files, matches them against MusicBrainz / TMDB automatically,
@@ -608,6 +608,17 @@ and wait — with an unlock or reconnect prompt — when the device is
 asleep, locked or unplugged. The upload review page now waits for the
 storage quote before Upload unlocks, and an interrupted upload can be
 cancelled from the launch prompt.
+
+Alpha.130 is the **one-confirmation backups** release: a backup is
+paid in a single transaction (one confirmation on a Trezor), artwork
+is stored in packs so a backup needs far fewer chunks, and a restore
+shows the library first and fills the artwork in afterwards. A failed
+backup or restore stays on screen as a dialog until it is
+acknowledged, and the upload review page checks the wallet's funds
+and tells a Trezor user how many confirmations to expect. Alpha.131
+updates the My W@tch network layer (x0x 0.50.1) and asks before
+leaving offline mode when Play is pressed on a title that is not
+downloaded.
 
 Docs:
 

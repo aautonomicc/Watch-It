@@ -177,6 +177,7 @@ class _AlbumScreenState extends State<AlbumScreen>
 
   /// Queue every not-yet-downloaded track ([remaining]) for download.
   Future<void> _downloadAll(List<MediaEntry> remaining) async {
+    if (!mounted || !await confirmOfflineDownload(context)) return;
     for (final entry in remaining) {
       await DownloadManager.instance.enqueue(entry);
     }

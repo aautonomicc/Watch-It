@@ -198,6 +198,14 @@ Future<void> main() async {
       BackupFollowService.instance.deferGossipMergeFor;
   BackupService.onBackupPublished =
       BackupFollowService.instance.noteBackupPublished;
+  BackupFollowService.onAutoBackupFailed = (_) {
+    wiMessengerKey.currentState?.showSnackBar(const SnackBar(
+      duration: Duration(seconds: 10),
+      content: Text(
+        'The automatic backup failed — open Settings → Backup to see why.',
+      ),
+    ));
+  };
   BackupFollowService.instance.start();
   // Low-data mode (per device): the x0x agent stays off and the
   // backup follower carries the sync; "Sync now" runs a bounded live

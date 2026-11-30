@@ -395,10 +395,12 @@ class _DetailScreenState extends State<DetailScreen> {
     final manager = DownloadManager.instance;
     switch (task?.status) {
       case null:
+        if (!await confirmOfflineDownload(context)) return;
         await manager.enqueue(entry);
       case DownloadStatus.queued || DownloadStatus.downloading:
         await manager.pause(entry.address);
       case DownloadStatus.paused || DownloadStatus.error:
+        if (!await confirmOfflineDownload(context)) return;
         await manager.resume(entry.address);
       case DownloadStatus.done:
         if (!mounted) return;
@@ -913,6 +915,8 @@ Future<bool> maybePauseDownloadsForStreaming(BuildContext context) async {
 Future<bool> confirmLeaveOfflineMode(
   BuildContext context, {
   Future<ClientHealth> Function()? probe,
+  String message = 'This title is not downloaded, so playing it needs the '
+      'network. Turn offline mode off and play?',
 }) async {
   final pause = NetworkPause.instance;
   await pause.ensureLoaded();
@@ -929,8 +933,7 @@ Future<bool> confirmLeaveOfflineMode(
           style: TextStyle(color: t.bone, fontSize: 16),
         ),
         content: Text(
-          'This title is not downloaded, so playing it needs the '
-          'network. Turn offline mode off and play?',
+          message,
           style: TextStyle(color: t.boneDim, fontSize: 13),
         ),
         actions: [
@@ -967,6 +970,51 @@ Future<bool> confirmLeaveOfflineMode(
     }
     await Future<void>.delayed(const Duration(milliseconds: 500));
   }
+  return true;
+}
+
+/// Asked before a download is started or resumed while offline mode is
+/// on by hand: a download cannot move until the app is online again, so
+/// the user picks — go online now, leave it queued for later, or not at
+/// all. Returns whether the download should be queued. An idle
+/// auto-pause never asks (starting a download lifts it by itself).
+Future<bool> confirmOfflineDownload(BuildContext context) async {
+  final pause = NetworkPause.instance;
+  await pause.ensureLoaded();
+  if (!pause.paused || pause.autoPaused) return true;
+  if (!context.mounted) return false;
+  final t = WiTokens.of(context);
+  final choice = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      backgroundColor: t.ink2,
+      title: Text(
+        'Offline mode is on',
+        style: TextStyle(color: t.bone, fontSize: 16),
+      ),
+      content: Text(
+        'Downloads need the network. Go online and download now, or '
+        'leave it queued until you turn offline mode off?',
+        style: TextStyle(color: t.boneDim, fontSize: 13),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text('Cancel', style: TextStyle(color: t.ash)),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop('queue'),
+          child: Text('Queue for later', style: TextStyle(color: t.bone)),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop('online'),
+          child: Text('Go online', style: TextStyle(color: t.accent)),
+        ),
+      ],
+    ),
+  );
+  if (choice == null) return false;
+  if (choice == 'online') await pause.setPaused(false);
   return true;
 }
 

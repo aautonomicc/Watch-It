@@ -368,6 +368,58 @@ class _BackupScreenState extends State<BackupScreen> {
     );
   }
 
+  /// The last automatic backup failed. It ran with nobody watching, so
+  /// the reason stays here until a backup succeeds or it is dismissed.
+  Widget _autoFailureCard(WiTokens t, AutoBackupFailure failure) {
+    final hint = fundsHintFor(failure.message);
+    final when = DateTime.fromMillisecondsSinceEpoch(failure.ms);
+    String two(int n) => n.toString().padLeft(2, '0');
+    final date = '${when.year}-${two(when.month)}-${two(when.day)} '
+        '${two(when.hour)}:${two(when.minute)}';
+    return Card(
+      color: t.ink2,
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.error_outline, size: 18, color: t.rust),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'The automatic backup on $date failed. Linked '
+                    'devices keep following the last backup that '
+                    'worked. W@tch tries again by itself; "Back up '
+                    'now" tries at once.',
+                    style: TextStyle(
+                        fontSize: 13, color: t.bone, height: 1.4),
+                  ),
+                ),
+              ],
+            ),
+            if (hint != null) ...[
+              const SizedBox(height: 8),
+              Text(hint, style: TextStyle(fontSize: 13, color: t.bone)),
+            ],
+            const SizedBox(height: 8),
+            CopyableErrorText(failure.message),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: BackupFollowService.instance.dismissAutoFailure,
+                child: const Text('Dismiss'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// One-time nudge once another linked device exists: followers only
   /// ever see this device's LAST backup, so without automatic backups
   /// they go stale between manual ones.
@@ -498,6 +550,12 @@ class _BackupScreenState extends State<BackupScreen> {
                     : _lastLine(status.last!),
                 style: TextStyle(color: t.ash, fontSize: 12),
               ),
+            ),
+            ValueListenableBuilder<AutoBackupFailure?>(
+              valueListenable: BackupFollowService.autoFailure,
+              builder: (context, failure, _) => failure == null
+                  ? const SizedBox.shrink()
+                  : _autoFailureCard(t, failure),
             ),
             if (status.lastIsLegacy) _freshLineCard(t),
             if (!_auto &&

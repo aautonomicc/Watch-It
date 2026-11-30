@@ -95,6 +95,18 @@ class BackupFollowService {
   /// early timer tick does not skip a whole period.
   static const autoMinIntervalMs = 20 * 3600 * 1000;
 
+  /// The last automatic backup's failure, until a backup succeeds or
+  /// the user dismisses it. Persisted, so a failure that happened while
+  /// nobody was looking is still on the Backup screen at the next
+  /// launch — linked devices follow these backups and go stale quietly
+  /// otherwise.
+  static final ValueNotifier<AutoBackupFailure?> autoFailure =
+      ValueNotifier(null);
+
+  /// Wired from main(): tells the user, once per failed attempt, that
+  /// the automatic backup did not go through.
+  static void Function(AutoBackupFailure failure)? onAutoBackupFailed;
+
   Timer? _timer;
   bool _checking = false;
   Timer? _retryTimer;
@@ -167,19 +179,23 @@ class BackupFollowService {
     _retryAttempts = 0;
   }
 
-  void _tick() {
-    unawaited(() async {
-      try {
-        await maybeAutoBackup();
-      } catch (e) {
-        debugPrint('backup follow: auto backup failed: $e');
-      }
-      try {
-        await checkNow();
-      } catch (e) {
-        debugPrint('backup follow: check failed: $e');
-      }
-    }());
+  void _tick() => unawaited(tick());
+
+  /// One background pass: the master's automatic backup, then the
+  /// follower's check. Never throws.
+  @visibleForTesting
+  Future<void> tick() async {
+    try {
+      await maybeAutoBackup();
+    } catch (e) {
+      debugPrint('backup follow: auto backup failed: $e');
+      noteAutoBackupFailed('$e');
+    }
+    try {
+      await checkNow();
+    } catch (e) {
+      debugPrint('backup follow: check failed: $e');
+    }
   }
 
   // ---- master role -------------------------------------------------------
@@ -236,8 +252,37 @@ class BackupFollowService {
   /// successful backup — manual or automatic — stamps its payload
   /// fingerprint so the auto scheduler can skip unchanged state.
   void noteBackupPublished(String fingerprint) {
-    final state = _loadState()..lastBackupFp = fingerprint;
+    final state = _loadState()
+      ..lastBackupFp = fingerprint
+      ..autoError = null
+      ..autoErrorMs = null;
     _saveState(state);
+    autoFailure.value = null;
+  }
+
+  /// Record (and announce) a failed automatic backup. The scheduler
+  /// tries again at its next tick; the record stays until a backup
+  /// succeeds or [dismissAutoFailure].
+  void noteAutoBackupFailed(String message, {int? nowMs}) {
+    final failure = AutoBackupFailure(
+      message,
+      nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    final state = _loadState()
+      ..autoError = failure.message
+      ..autoErrorMs = failure.ms;
+    _saveState(state);
+    autoFailure.value = failure;
+    onAutoBackupFailed?.call(failure);
+  }
+
+  /// The user has read the failure — drop it.
+  void dismissAutoFailure() {
+    final state = _loadState()
+      ..autoError = null
+      ..autoErrorMs = null;
+    _saveState(state);
+    autoFailure.value = null;
   }
 
   // ---- follower role -----------------------------------------------------
@@ -544,7 +589,9 @@ class BackupFollowService {
         ..appliedHead = json['applied_head'] as String?
         ..lastAppliedMs = json['last_applied_ms'] as int?
         ..lastCheckMs = json['last_check_ms'] as int?
-        ..lastBackupFp = json['last_backup_fp'] as String?;
+        ..lastBackupFp = json['last_backup_fp'] as String?
+        ..autoError = json['auto_error'] as String?
+        ..autoErrorMs = json['auto_error_ms'] as int?;
     } catch (_) {
       return _FollowState();
     }
@@ -564,6 +611,8 @@ class BackupFollowService {
         'last_applied_ms': state.lastAppliedMs,
         'last_check_ms': state.lastCheckMs,
         'last_backup_fp': state.lastBackupFp,
+        'auto_error': ?state.autoError,
+        'auto_error_ms': ?state.autoErrorMs,
       }));
     } catch (e) {
       debugPrint('backup follow: state save failed: $e');
@@ -577,7 +626,12 @@ class BackupFollowService {
   Future<void> initialize() async {
     await _resolvePath();
     await _loadKeys();
-    _publishStatus(_loadState());
+    final state = _loadState();
+    final error = state.autoError;
+    autoFailure.value = error == null
+        ? null
+        : AutoBackupFailure(error, state.autoErrorMs ?? 0);
+    _publishStatus(state);
   }
 
   Future<void> _loadKeys() async {
@@ -632,6 +686,19 @@ class _FollowState {
   /// [BackupService.payloadFingerprint] of the last backup THIS device
   /// published (master role) — the auto scheduler's no-change skip.
   String? lastBackupFp;
+
+  /// The last automatic backup's failure, cleared by the next backup
+  /// that succeeds or by the user.
+  String? autoError;
+  int? autoErrorMs;
+}
+
+/// A failed automatic backup: the core's error and when it happened.
+class AutoBackupFailure {
+  const AutoBackupFailure(this.message, this.ms);
+
+  final String message;
+  final int ms;
 }
 
 /// Snapshot of the follower for the Backup screen.

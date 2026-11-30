@@ -2,7 +2,7 @@
 
 Status: **IMPLEMENTED** (2026-09-04, same day as planned — v1 with the
 Option A tracing capture; the capture becomes deletable when upstream PR
-[WithAutonomi/saorsa-core#160](https://github.com/WithAutonomi/saorsa-core/pull/160)
+WithAutonomi/saorsa-core#160 (the link is dead: Autonomi's GitHub organisation was removed on 2026-11-12, the code moved to gitlab.com/autonomi and pull requests were not carried over)
 is merged, released, and reaches us through an ant-core bump). The
 implementation session also bumped ant-core 0.5.1 → 0.8.1 (saorsa-core
 0.26.4 → 0.27.3 — the exact version #160 targets; the traffic-summary
@@ -172,7 +172,7 @@ Deliberately deferred:
    `stale_secs` keeps it honest, media bytes stay live. The upstream accessor request to
    saorsa-labs gets filed either way — if accepted, the capture (and any vendored patch)
    becomes deletable. **FILED 2026-09-04**:
-   [WithAutonomi/saorsa-core#160](https://github.com/WithAutonomi/saorsa-core/pull/160)
+   WithAutonomi/saorsa-core#160 (link dead, see the note at the top)
    (repo moved from saorsa-labs to WithAutonomi) adds
    `TransportHandle::traffic_snapshot()` → public `TrafficSnapshot`, exactly the Option B
    accessor. If merged+released, Option B needs no vendored crate — just an ant-core bump

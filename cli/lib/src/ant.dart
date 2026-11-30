@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-/// Wrapper around the `ant` CLI (WithAutonomi/ant-client). Uploads are
+/// Wrapper around the `ant` CLI (gitlab.com/autonomi/ant-client). Uploads are
 /// PRIVATE (the default — the datamap stays local, exactly what the
 /// .watch-list bundle format carries). The wallet is ant's own: it reads
 /// the `SECRET_KEY` environment variable.

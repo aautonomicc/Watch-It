@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import 'detail_screen.dart';
 import '../services/app_settings.dart';
 import '../services/download_foreground.dart';
 import '../services/download_manager.dart';
@@ -276,7 +277,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       : Icons.play_arrow,
                   color: t.accent,
                   size: 20),
-              onPressed: () => DownloadManager.instance.resume(task.address),
+              onPressed: () async {
+                if (!await confirmOfflineDownload(context)) return;
+                await DownloadManager.instance.resume(task.address);
+              },
             ),
           IconButton(
             tooltip: 'Remove',
@@ -374,7 +378,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         ),
                       if (anyPaused)
                         TextButton.icon(
-                          onPressed: manager.resumeAll,
+                          onPressed: () async {
+                            if (!await confirmOfflineDownload(context)) {
+                              return;
+                            }
+                            await manager.resumeAll();
+                          },
                           icon: Icon(Icons.play_arrow,
                               size: 16, color: t.accent),
                           label: Text('Resume all',

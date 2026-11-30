@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'detail_screen.dart';
 import '../services/impeller.dart';
 
 import '../models/media_list.dart';
@@ -410,7 +411,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // connection lost mid-episode is caught between poll ticks.
     final nextIsLocal = widget.sourceFor?.call(next)?.local ?? false;
     unawaited(() async {
-      final chain = await canChainInto(nextIsLocal: nextIsLocal);
+      var chain = await canChainInto(nextIsLocal: nextIsLocal);
+      if (!chain && !nextIsLocal && NetworkPause.instance.paused) {
+        // Offline mode, and the next one is not downloaded: ask rather
+        // than stop without a word. "Go online" plays it at once.
+        if (!mounted) return;
+        final online = await confirmLeaveOfflineMode(
+          context,
+          message: 'The next one is not downloaded, so playing it needs '
+              'the network. Turn offline mode off and play it?',
+        );
+        if (!online || !mounted || !_completed || _upNext != null) return;
+        chain = await canChainInto(nextIsLocal: false);
+        if (!chain || !mounted || !_completed || _upNext != null) return;
+        _upNext = next;
+        _playNext();
+        return;
+      }
       if (!chain || !mounted || !_completed || _upNext != null) return;
       setState(() {
         _upNext = next;

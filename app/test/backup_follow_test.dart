@@ -554,6 +554,65 @@ void main() {
       expect(fake.backupRunPosts, hasLength(2));
     });
 
+    test('a failed automatic backup is recorded, announced, survives a '
+        'restart and clears on the next success', () async {
+      SharedPreferences.setMockInitialValues({
+        'defaults_seeded_v4': true,
+        'backup_auto_v1': true,
+      });
+      BackupService.onBackupPublished = follow.noteBackupPublished;
+      final announced = <AutoBackupFailure>[];
+      BackupFollowService.onAutoBackupFailed = announced.add;
+      addTearDown(() {
+        BackupFollowService.onAutoBackupFailed = null;
+        BackupFollowService.autoFailure.value = null;
+      });
+      await configureMaster();
+      fake.backupJobStates
+        ..clear()
+        ..add({
+          'kind': 'backup',
+          'phase': 'error',
+          'error': 'Insufficient tokens to pay for quotes. Have: 0 atto, '
+              'need: 5 atto',
+        });
+
+      await follow.tick();
+      expect(fake.backupRunPosts, hasLength(1));
+      expect(announced, hasLength(1));
+      expect(announced.single.message, contains('Insufficient tokens'));
+      expect(BackupFollowService.autoFailure.value, isNotNull);
+      expect(stateOnDisk()['auto_error'], contains('Insufficient tokens'));
+
+      // A fresh launch still shows it.
+      BackupFollowService.autoFailure.value = null;
+      await follow.initialize();
+      expect(BackupFollowService.autoFailure.value?.message,
+          contains('Insufficient tokens'));
+
+      // The next backup that goes through clears the record.
+      fake.backupJobStates
+        ..clear()
+        ..add({
+          'kind': 'backup',
+          'phase': 'done',
+          'result': {'objects': 2, 'uploaded': 1, 'backups': 2},
+        });
+      await follow.tick();
+      expect(announced, hasLength(1));
+      expect(BackupFollowService.autoFailure.value, isNull);
+      expect(stateOnDisk().containsKey('auto_error'), isFalse);
+    });
+
+    test('dismissing drops the failure record', () async {
+      addTearDown(() => BackupFollowService.autoFailure.value = null);
+      follow.noteAutoBackupFailed('boom', nowMs: 5);
+      expect(BackupFollowService.autoFailure.value?.ms, 5);
+      follow.dismissAutoFailure();
+      expect(BackupFollowService.autoFailure.value, isNull);
+      expect(stateOnDisk().containsKey('auto_error'), isFalse);
+    });
+
     test('a follower (no wallet) never auto-backs-up', () async {
       SharedPreferences.setMockInitialValues({
         'defaults_seeded_v4': true,

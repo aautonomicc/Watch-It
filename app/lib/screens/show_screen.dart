@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/media_list.dart';
+import 'detail_screen.dart';
 import '../services/connectivity.dart';
 import '../services/download_manager.dart';
 import '../services/metadata_service.dart';
@@ -46,6 +47,7 @@ class ShowScreen extends StatelessWidget {
     BuildContext context,
     List<MediaEntry> remaining,
   ) async {
+    if (!await confirmOfflineDownload(context)) return;
     for (final entry in remaining) {
       await DownloadManager.instance.enqueue(entry);
     }

@@ -6,9 +6,9 @@ private Upload and My W@tch stay. Channel mentions in the release
 history below are historical; the Channels section itself is collapsed
 to a dated note.
 
-**Status (2026-11-09):** latest release is **v0.1.0-alpha.129**
+**Status (2026-11-30):** latest release is **v0.1.0-alpha.131**
 ([GitHub Releases](https://github.com/aautonomicc/Watch-It/releases);
-alpha.123–.129 are summarised in the README's Status section, and the
+alpha.123–.131 are summarised in the README's Status section, and the
 paragraph below covers the releases up to alpha.122) —
 a release ships **four artifacts**: a signed APK (dual-ABI
 armeabi-v7a + arm64-v8a since alpha.98, so Fire TV Sticks and other
@@ -836,7 +836,9 @@ Implementation notes in [ARCHITECTURE.md](ARCHITECTURE.md) → My W@tch.
       pending counts into the doc so every device can also show the
       OTHER side's remaining work
 - [x] Seed-phrase backup — PHASE 1 IMPLEMENTED 2026-10-06 (shipped in alpha.110; planned 2026-10-05/06, plan ADOPTED
-- [x] Backup artwork packs + library-first restore (2026-11-12, unreleased): artwork is stored in pack objects (about 100 posters in 3–4 chunks instead of 300) that are never rewritten; a restore or a joining device merges the library as soon as the state document and data maps arrive and fills artwork in afterwards, fetching several packs at once. Old backups stay restorable; the first backup after the update stores all artwork once more; linked devices on older builds get the library but not the artwork from a pack backup.
+- [x] Backup artwork packs + library-first restore (alpha.130): artwork is stored in pack objects (about 100 posters in 3–4 chunks instead of 300) that are never rewritten; a restore or a joining device merges the library as soon as the state document and data maps arrive and fills artwork in afterwards, fetching several packs at once. Old backups stay restorable; the first backup after the update stores all artwork once more; linked devices on older builds get the library but not the artwork from a pack backup.
+- [x] Failed automatic backup is reported (2026-11-30, unreleased): the daily automatic backup used to fail without a word. A failure now shows a snackbar, and the reason stays on the Backup screen — across restarts — until a backup succeeds or it is dismissed.
+- [x] Offline-mode question covers downloads and Up next (2026-11-30, unreleased): starting or resuming a download while offline mode is on asks Go online / Queue for later / Cancel, and when the next episode is not downloaded the player asks before going online instead of stopping silently.
       2026-10-06). Shipped shape: Settings → Backup (admin, beside
       Wallet) with **Back up now** and **Restore from backup**; the
       native side (`backup.rs`) derives the identity from the wallet
@@ -1409,7 +1411,7 @@ decision (2026-10-10).
       Trezor backup completed inside the user's two-device round trip
       (payments landed after a few attempts — the upstream 5 s
       broadcast-timeout class; evmlib#21/#22 remain open).
-- [x] Upload path tidy-ups for hardware wallets (2026-11-11, unreleased):
+- [x] Upload path tidy-ups for hardware wallets (alpha.130):
   the batch grants the one-time spending allowance right after the
   Trezor session opens instead of after encryption and quoting; the
   review page blocks an upload the wallet cannot pay for (no ETH for the

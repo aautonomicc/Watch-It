@@ -54,7 +54,7 @@ mode is still open.
 
 Client-only. There is no server component anywhere in the design; the Autonomi network
 is the only remote source, accessed via the
-[ant-client](https://github.com/WithAutonomi/ant-client) stack.
+[ant-client](https://gitlab.com/autonomi/ant-client) stack.
 
 ```
 ┌──────────────────────────────────────────────┐
@@ -122,7 +122,7 @@ unchanged.
 ### Autonomi access
 
 **Decided (Phase 0): embedded Rust client, in-process.** `native/watchit_core` links
-ant-core (WithAutonomi/ant-client, pinned rev) as a cdylib the app loads over
+ant-core (pinned crates.io version; source at gitlab.com/autonomi/ant-client) as a cdylib the app loads over
 dart:ffi. It runs a tokio runtime plus a **localhost HTTP server** inside the app
 process: `GET /xor/<address>` with full **HTTP range support** (via
 `self_encryption::streaming_decrypt().get_range`), so libmpv plays the URL directly

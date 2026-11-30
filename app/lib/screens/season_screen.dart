@@ -50,6 +50,7 @@ class SeasonScreen extends StatelessWidget {
     BuildContext context,
     List<MediaEntry> remaining,
   ) async {
+    if (!await confirmOfflineDownload(context)) return;
     for (final entry in remaining) {
       await DownloadManager.instance.enqueue(entry);
     }

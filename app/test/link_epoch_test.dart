@@ -200,6 +200,66 @@ void main() {
     });
   });
 
+  group('offline mode before a download', () {
+    Future<bool?> ask(WidgetTester tester, {String? answer}) async {
+      bool? result;
+      await tester.pumpWidget(
+        host(
+          Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await confirmOfflineDownload(context);
+              },
+              child: const Text('download'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('download'));
+      await tester.pumpAndSettle();
+      if (answer != null) {
+        expect(find.text('Offline mode is on'), findsOneWidget);
+        await tester.tap(find.text(answer));
+        await tester.pumpAndSettle();
+      }
+      return result;
+    }
+
+    testWidgets('online: no question', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      expect(await ask(tester), isTrue);
+      expect(find.text('Offline mode is on'), findsNothing);
+    });
+
+    testWidgets('Go online lifts the pause and queues', (tester) async {
+      SharedPreferences.setMockInitialValues({'network_paused_v1': true});
+      expect(await ask(tester, answer: 'Go online'), isTrue);
+      expect(NetworkPause.instance.paused, isFalse);
+    });
+
+    testWidgets('Queue for later queues and stays offline', (tester) async {
+      SharedPreferences.setMockInitialValues({'network_paused_v1': true});
+      expect(await ask(tester, answer: 'Queue for later'), isTrue);
+      expect(NetworkPause.instance.paused, isTrue);
+      expect(fake.networkPausePosts, isEmpty);
+    });
+
+    testWidgets('Cancel queues nothing', (tester) async {
+      SharedPreferences.setMockInitialValues({'network_paused_v1': true});
+      expect(await ask(tester, answer: 'Cancel'), isFalse);
+      expect(NetworkPause.instance.paused, isTrue);
+    });
+
+    testWidgets('an automatic pause never asks', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'network_paused_v1': true,
+        'network_autopaused_v1': true,
+      });
+      expect(await ask(tester), isTrue);
+      expect(find.text('Offline mode is on'), findsNothing);
+    });
+  });
+
   test('the inline queue does not play when the question is declined',
       () async {
     SharedPreferences.setMockInitialValues({});
