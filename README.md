@@ -619,6 +619,10 @@ and tells a Trezor user how many confirmations to expect. Alpha.131
 updates the My W@tch network layer (x0x 0.50.1) and asks before
 leaving offline mode when Play is pressed on a title that is not
 downloaded.
+Alpha.132 reports a failed automatic backup instead of staying
+silent, asks the same offline-mode question before downloads and the
+next episode, and moves My W@tch to x0x 0.57.0 with a 3 Mbps upload
+cap.
 
 Docs:
 
