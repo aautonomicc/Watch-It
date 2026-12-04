@@ -546,6 +546,10 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
   }
 
   Future<void> _reloadRows() async {
+    // Covered by another page: nobody can see the rows, and rebuilding
+    // them under a playing video costs frames. didPopNext reloads on
+    // return.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
     final continueRow = await continueWatching(_lists);
     if (mounted) setState(() => _continue = continueRow);
   }

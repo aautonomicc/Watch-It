@@ -83,6 +83,7 @@ class WatchStateStore extends ChangeNotifier {
     MediaEntry entry, {
     required Duration position,
     required Duration duration,
+    bool notify = true,
   }) async {
     final db = await LibraryStore.database();
     final completed =
@@ -108,7 +109,10 @@ class WatchStateStore extends ChangeNotifier {
           ),
         );
     _memory?[state.address] = state;
-    notifyListeners();
+    // The full-screen player saves quietly while it plays: every listener
+    // is a page hidden under it, and rebuilding those pages every few
+    // seconds costs frames the video needs. Its last save does notify.
+    if (notify) notifyListeners();
   }
 
   /// Mark [entry] fully watched (playback reached the end). Works even

@@ -34,6 +34,20 @@ void main() {
       position: Duration(minutes: minutes),
       duration: const Duration(minutes: 100));
 
+  test('a quiet save stores the position without notifying', () async {
+    var notified = 0;
+    store.addListener(() => notified++);
+    final e = _e('Movie.2020.mkv', 4);
+    await store.record(e,
+        position: const Duration(minutes: 5),
+        duration: const Duration(minutes: 100),
+        notify: false);
+    expect(notified, 0);
+    expect((await store.stateFor(e))?.positionMs, 300000);
+    await resume(e);
+    expect(notified, 1);
+  });
+
   group('nextEpisode', () {
     final lists = _library([
       _e('Show.S01E01.mkv', 1),

@@ -196,6 +196,10 @@ static void media_kit_video_plugin_handle_method_call(
                                fl_value_new_int(st.lat_us_max));
       fl_value_set_string_take(result, "lat_over4",
                                fl_value_new_int(st.lat_over4));
+      fl_value_set_string_take(result, "frame_end_count",
+                               fl_value_new_int(st.frame_end_count));
+      fl_value_set_string_take(result, "frame_upload_count",
+                               fl_value_new_int(st.frame_upload_count));
       // The embedder's X11 present copies (see present_hooks.h).
       PresentHookStats ph = {};
       present_hooks_get_stats(&ph);

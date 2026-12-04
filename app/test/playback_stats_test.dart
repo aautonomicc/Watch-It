@@ -235,6 +235,40 @@ void main() {
     });
   });
 
+  group('framePaintRows', () {
+    final at = DateTime(2026);
+    test('empty without the counters or the hooks', () {
+      expect(framePaintRows(null, null), isEmpty);
+      expect(
+        framePaintRows(
+          NativeRenderSnapshot(
+              {'frame_end_count': 10, 'present_hooks': false}, at),
+          null,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('totals and the figures before the card', () {
+      final open = NativeRenderSnapshot({
+        'present_hooks': true,
+        'frame_end_count': 1000,
+        'frame_upload_count': 900,
+      }, at);
+      final cur = NativeRenderSnapshot({
+        'present_hooks': true,
+        'frame_end_count': 1200,
+        'frame_upload_count': 1050,
+      }, at);
+      expect(framePaintRows(cur, open).single, (
+        label: 'Frames',
+        value: 'Flutter 1200 · GTK painted 1050 · unpainted 150 (12.5%)'
+            ' [before card: Flutter 1000 · GTK painted 900'
+            ' · unpainted 100 (10.0%)]',
+      ));
+    });
+  });
+
   group('holdBeforeCardRows', () {
     final at = DateTime(2026);
     test('empty without counts', () {

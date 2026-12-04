@@ -380,7 +380,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  void _saveProgress() {
+  void _saveProgress({bool notify = false}) {
     // Nothing to save before the first frame (a start-and-quit during
     // buffering must not wipe an existing resume point), and nothing
     // after the end was recorded as watched.
@@ -390,6 +390,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _entry,
         position: _position,
         duration: _player.state.duration,
+        // Saves during playback stay quiet (the pages under the player
+        // must not rebuild every five seconds); the save on close notifies.
+        notify: notify,
       ),
     );
   }
@@ -761,7 +764,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final tv = TvSettings.instance;
       WidgetsBinding.instance.addPostFrameCallback((_) => tv.popFullBleed());
     }
-    _saveProgress();
+    _saveProgress(notify: true);
     _healthTimer?.cancel();
     _countdownTimer?.cancel();
     _bufferingSub?.cancel();

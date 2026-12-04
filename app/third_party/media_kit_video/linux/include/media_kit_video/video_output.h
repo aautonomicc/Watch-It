@@ -154,6 +154,12 @@ typedef struct _VideoOutputRenderStats {
   gint64 lat_us_total;
   gint64 lat_us_max;
   gint64 lat_over4;
+  /* Since this output was created (X11 with the present hooks only):
+   * frames Flutter finished rendering, and frames the GTK thread took over
+   * for painting. The difference is frames that were replaced by a newer
+   * one before GTK painted them. */
+  gint64 frame_end_count;
+  gint64 frame_upload_count;
   gboolean composited;
   gint scale_factor;
   const gchar* backend;

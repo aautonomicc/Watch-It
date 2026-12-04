@@ -552,6 +552,38 @@ List<PlaybackStatsRow> holdBeforeCardRows(NativeRenderSnapshot? atOpen) {
   ];
 }
 
+/// The `Frames` row: since playback started, how many frames Flutter
+/// finished rendering, how many of those the GTK thread took over and
+/// painted, and how many were replaced by a newer frame before GTK painted
+/// them (`unpainted`). The part in brackets is the same count as it stood
+/// when the card was opened. X11 with the present hooks only; empty
+/// otherwise.
+List<PlaybackStatsRow> framePaintRows(
+  NativeRenderSnapshot? cur,
+  NativeRenderSnapshot? atOpen,
+) {
+  if (cur == null ||
+      !cur.raw.containsKey('frame_end_count') ||
+      !cur.flag('present_hooks')) {
+    return const [];
+  }
+  String part(NativeRenderSnapshot s) {
+    final ends = s.count('frame_end_count');
+    final painted = s.count('frame_upload_count');
+    final lost = ends - painted < 0 ? 0 : ends - painted;
+    final pct = ends > 0 ? (lost * 100 / ends).toStringAsFixed(1) : '0.0';
+    return 'Flutter $ends · GTK painted $painted · unpainted $lost ($pct%)';
+  }
+
+  if (cur.count('frame_end_count') == 0) return const [];
+  final before = atOpen != null &&
+          atOpen.raw.containsKey('frame_end_count') &&
+          atOpen.count('frame_end_count') > 0
+      ? ' [before card: ${part(atOpen)}]'
+      : '';
+  return [(label: 'Frames', value: '${part(cur)}$before')];
+}
+
 /// The `Sync` row: what mpv's own render thread did since playback
 /// started. `refreshes` are the display refreshes it reported to mpv, of
 /// which `new` carried a new video frame and `repeated` showed the same one
@@ -764,6 +796,7 @@ class _PlaybackStatsOverlayState extends State<PlaybackStatsOverlay> {
         ),
         ...renderPipelineRows(_renderPrev, _renderCur),
         ...holdBeforeCardRows(_renderAtOpen),
+        ...framePaintRows(_renderCur, _renderAtOpen),
       ];
 
   Map<String, String> _environment() => {

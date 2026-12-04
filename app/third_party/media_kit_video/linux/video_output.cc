@@ -10,6 +10,7 @@
 #include "include/media_kit_video/texture_gl.h"
 #include "include/media_kit_video/texture_sw.h"
 #include "include/media_kit_video/render_thread.h"
+#include "include/media_kit_video/present_hooks.h"
 
 #include <math.h>
 #include <string.h>
@@ -41,6 +42,10 @@ struct _VideoOutput {
   /* W@tch render-pipeline counters (see video_output.h). Updated from the
    * mpv thread (update_count), Flutter's raster thread (populate/render)
    * and the GTK thread (ticks/draws) — plain 64-bit atomics. */
+  /* The embedder's process-wide frame counts when this output was created;
+   * the report subtracts them so the figures cover this playback only. */
+  gint64 frame_end_base;
+  gint64 frame_upload_base;
   gint64 stat_update_count;
   gint64 stat_populate_count;
   gint64 stat_render_us_total;
@@ -415,6 +420,12 @@ void video_output_get_render_stats(VideoOutput* self,
   out->lat_us_total = stat_get(&self->stat_lat_us_total);
   out->lat_us_max = stat_get(&self->stat_lat_us_max);
   out->lat_over4 = stat_get(&self->stat_lat_over4);
+  {
+    PresentHookStats ph = {};
+    present_hooks_get_stats(&ph);
+    out->frame_end_count = ph.readback_count - self->frame_end_base;
+    out->frame_upload_count = ph.upload_count - self->frame_upload_base;
+  }
   GdkDisplay* display = gdk_display_get_default();
   GdkScreen* screen = gdk_screen_get_default();
   out->composited = screen != NULL && gdk_screen_is_composited(screen);
@@ -542,6 +553,12 @@ static void video_output_init(VideoOutput* self) {
   self->texture_update_callback_context = NULL;
   self->texture_registrar = NULL;
   self->destroyed = FALSE;
+  {
+    PresentHookStats ph = {};
+    present_hooks_get_stats(&ph);
+    self->frame_end_base = ph.readback_count;
+    self->frame_upload_base = ph.upload_count;
+  }
   self->stat_update_count = 0;
   self->stat_populate_count = 0;
   self->stat_render_us_total = 0;
