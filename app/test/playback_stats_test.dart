@@ -235,6 +235,42 @@ void main() {
     });
   });
 
+  group('holdBeforeCardRows', () {
+    final at = DateTime(2026);
+    test('empty without counts', () {
+      expect(holdBeforeCardRows(null), isEmpty);
+      expect(
+        holdBeforeCardRows(NativeRenderSnapshot({'hold_1': 0}, at)),
+        isEmpty,
+      );
+    });
+
+    test('counts, share at 2× and the lock figures when the lock is on', () {
+      final raw = <String, Object?>{
+        'hold_1': 5,
+        'hold_2': 90,
+        'hold_3': 4,
+        'hold_4plus': 1,
+        'hold_slow_paint': 2,
+      };
+      expect(holdBeforeCardRows(NativeRenderSnapshot(raw, at)).single, (
+        label: 'Before card',
+        value: '1× 5 · 2× 90 · 3× 4 · 4×+ 1 refreshes (100 frames'
+            ' · 90% at 2×) · slow paints 2',
+      ));
+      final locked = {
+        ...raw,
+        'display_lock': true,
+        'lock_released': 104,
+        'lock_late': 3,
+      };
+      expect(
+        holdBeforeCardRows(NativeRenderSnapshot(locked, at)).single.value,
+        endsWith(' · slow paints 2 · released 104 · late 3'),
+      );
+    });
+  });
+
   group('displayLockRows', () {
     final at = DateTime.utc(2026, 12, 4);
     test('empty when the lock is off or not reported', () {

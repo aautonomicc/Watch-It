@@ -516,6 +516,35 @@ List<PlaybackStatsRow> frameHoldRows(NativeRenderSnapshot? cur) {
   ];
 }
 
+/// The `Before card` row: the hold counts as they stood when the card was
+/// opened. An open card adds a UI frame every second, which itself disturbs
+/// video frame timing on slow graphics, so the totals in `Hold` mix the
+/// run with and without the card; this row is the run without it. Empty
+/// when nothing had been counted at that moment.
+List<PlaybackStatsRow> holdBeforeCardRows(NativeRenderSnapshot? atOpen) {
+  if (atOpen == null || !atOpen.raw.containsKey('hold_1')) return const [];
+  final h = [
+    atOpen.count('hold_1'),
+    atOpen.count('hold_2'),
+    atOpen.count('hold_3'),
+    atOpen.count('hold_4plus'),
+  ];
+  final total = h.fold<int>(0, (a, b) => a + b);
+  if (total == 0) return const [];
+  final lock = atOpen.raw['display_lock'] == true;
+  return [
+    (
+      label: 'Before card',
+      value: '1× ${h[0]} · 2× ${h[1]} · 3× ${h[2]} · 4×+ ${h[3]}'
+          ' refreshes ($total frames'
+          ' · ${(h[1] * 100 / total).toStringAsFixed(0)}% at 2×)'
+          ' · slow paints ${atOpen.count('hold_slow_paint')}'
+          '${lock ? ' · released ${atOpen.count('lock_released')}'
+              ' · late ${atOpen.count('lock_late')}' : ''}',
+    ),
+  ];
+}
+
 /// The `Lock` row: what the display lock did since playback started.
 /// `released` are frames handed to Flutter on a display refresh, `held
 /// back` those kept one refresh longer so the choice of refresh stays
@@ -659,6 +688,9 @@ class _PlaybackStatsOverlayState extends State<PlaybackStatsOverlay> {
   Map<String, String?> _props = const {};
   NativeRenderSnapshot? _renderPrev;
   NativeRenderSnapshot? _renderCur;
+
+  /// The first reading, taken as the card opens: the run without the card.
+  NativeRenderSnapshot? _renderAtOpen;
   bool _reading = false;
   bool _copied = false;
   late final FlutterFrameSampler _sampler;
@@ -704,6 +736,7 @@ class _PlaybackStatsOverlayState extends State<PlaybackStatsOverlay> {
               render,
               (widget.now ?? DateTime.now)(),
             );
+            _renderAtOpen ??= _renderCur;
           }
         });
       }
@@ -725,6 +758,7 @@ class _PlaybackStatsOverlayState extends State<PlaybackStatsOverlay> {
           ),
         ),
         ...renderPipelineRows(_renderPrev, _renderCur),
+        ...holdBeforeCardRows(_renderAtOpen),
       ];
 
   Map<String, String> _environment() => {
