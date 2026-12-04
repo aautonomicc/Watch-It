@@ -311,11 +311,16 @@ void video_output_lock_end_of_frame(void) {
   __atomic_store_n(&g_lock_work_us, smoothed, __ATOMIC_RELAXED);
 }
 
-void video_output_note_new_frame(VideoOutput* self) {
+gint64 video_output_update_stamp(VideoOutput* self) {
   gint64 stamp = stat_get(&self->last_update_us);
-  if (stamp == 0) {
-    stamp = g_get_monotonic_time();
-  }
+  return stamp != 0 ? stamp : g_get_monotonic_time();
+}
+
+void video_output_note_new_frame(VideoOutput* self) {
+  video_output_note_new_frame_at(self, video_output_update_stamp(self));
+}
+
+void video_output_note_new_frame_at(VideoOutput* self, gint64 stamp) {
   // Keep the OLDEST unpainted frame's stamp: a second new frame rendered
   // before the first was painted replaces it on screen, and the wait that
   // matters is the one since the earlier signal.

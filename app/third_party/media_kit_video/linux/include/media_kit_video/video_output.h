@@ -193,6 +193,10 @@ void video_output_note_populate(VideoOutput* self,
 /* W@tch: called by the texture populate paths when the render they just did
  * took a NEW video frame from mpv (not a redraw of the one on screen). */
 void video_output_note_new_frame(VideoOutput* self);
+/* The stamp of mpv's last update signal (now, when there was none). */
+gint64 video_output_update_stamp(VideoOutput* self);
+/* As video_output_note_new_frame, with a stamp read earlier. */
+void video_output_note_new_frame_at(VideoOutput* self, gint64 stamp);
 
 /**
  * @brief W@tch display lock (WATCHIT_DISPLAY_LOCK, default on for the H/W

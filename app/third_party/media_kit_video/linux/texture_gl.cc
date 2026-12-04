@@ -307,9 +307,7 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     // populate incl. both context switches and the flush).
     video_output_note_populate(video_output, render_t1 - render_t0,
                                g_get_monotonic_time() - populate_t0);
-    if (new_frame) {
-      video_output_note_new_frame(video_output);
-    }
+    gint64 frame_stamp = video_output_update_stamp(video_output);
     // W@tch display lock: the frame is in the texture and mpv is free to
     // prepare the next one; now hold Flutter's frame back so that it ends
     // at the aim point. (Sleeping BEFORE the render kept mpv waiting for
@@ -317,6 +315,14 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     // 30 fps video played at 20, 2026-12-04.)
     if (locked_new_frame) {
       video_output_lock_before_render(video_output, release_seq);
+    }
+    // Note the new frame for the hold counters only AFTER the lock's sleep:
+    // noted before it, the GTK paint of the PREVIOUS frame (which happens
+    // during the sleep) took this frame's stamp, and the Hold row then
+    // counted frames wrongly whenever the lock was on (the test3 card:
+    // 1083 frames counted of 1328 released, a third of them at 4x+).
+    if (new_frame) {
+      video_output_note_new_frame_at(video_output, frame_stamp);
     }
     }  // do_render
   }
