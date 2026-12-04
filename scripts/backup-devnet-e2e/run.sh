@@ -22,7 +22,8 @@ rm -rf "$SCRATCH"
 mkdir -p "$SCRATCH"
 rsync -a --exclude target "$CRATE/" "$SCRATCH/watchit_core/"
 cd "$SCRATCH/watchit_core"
-sed -i 's|^\(ant-core = { git = .*tag = "[^"]*"\) }|\1, features = ["devnet"] }|' Cargo.toml
+# The pin is either a crates.io version (`ant-core = "=X"`) or a git tag.
+sed -i -E 's|^ant-core = "([^"]+)"$|ant-core = { version = "\1", features = ["devnet"] }|; s|^(ant-core = \{ git = .*tag = "[^"]*") \}|\1, features = ["devnet"] }|' Cargo.toml
 grep -q 'features = \["devnet"\]' Cargo.toml || { echo "could not enable the devnet feature"; exit 1; }
 NODE_VERSION="$(grep -A1 '^name = "ant-node"' Cargo.lock | grep version | cut -d'"' -f2 || true)"
 sed -i "s|^\[dev-dependencies\]|[dev-dependencies]\nant-node = \"${NODE_VERSION:-0.24.0}\"|" Cargo.toml

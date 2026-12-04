@@ -46,7 +46,13 @@ cc = "1"
 # org answered 404 on the alpha.130 release day and CI could not clone the
 # tag. crates.io 0.15.0 is the same commit (f56bd0d6 in its
 # .cargo_vcs_info.json; src/ diffed identical against the tag checkout).
-ant-core = "=0.15.0"
+# 0.16.0 (2026-12-03, rc-2026.12.1): raw chunk_put / prepare_chunk_payment /
+# finalize_chunk moved behind the `raw-chunks` feature (W@tch calls none of
+# them), the client refuses chunks that start with a recognisable file
+# header before quoting (everything W@tch stores is ciphertext), merkle
+# candidate requests capped at 32 in flight, typed Error::InsufficientFunds,
+# PartialUpload gains `cause`. No source change was needed.
+ant-core = "=0.16.0"
 self_encryption = "0.36"
 # batch.rs implements ant-core's UploadAdapter trait (the pooled-payment
 # upload driver), which is declared with async_trait — implementors need
