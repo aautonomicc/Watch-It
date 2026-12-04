@@ -245,7 +245,7 @@ void main() {
       );
     });
 
-    test('counts, share at 2× and the lock figures when the lock is on', () {
+    test('counts and the share at 2×', () {
       final raw = <String, Object?>{
         'hold_1': 5,
         'hold_2': 90,
@@ -258,59 +258,48 @@ void main() {
         value: '1× 5 · 2× 90 · 3× 4 · 4×+ 1 refreshes (100 frames'
             ' · 90% at 2×) · slow paints 2',
       ));
-      final locked = {
-        ...raw,
-        'display_lock': true,
-        'lock_released': 104,
-        'lock_late': 3,
-      };
-      expect(
-        holdBeforeCardRows(NativeRenderSnapshot(locked, at)).single.value,
-        endsWith(' · slow paints 2 · released 104 · late 3'),
-      );
     });
   });
 
-  group('displayLockRows', () {
+  group('renderThreadRows', () {
     final at = DateTime.utc(2026, 12, 4);
-    test('empty when the lock is off or not reported', () {
-      expect(displayLockRows(null), isEmpty);
-      expect(displayLockRows(NativeRenderSnapshot({'hold_1': 1}, at)), isEmpty);
+    test('empty when the thread is off or not reported', () {
+      expect(renderThreadRows(null), isEmpty);
       expect(
-        displayLockRows(NativeRenderSnapshot({'display_lock': false}, at)),
+          renderThreadRows(NativeRenderSnapshot({'hold_1': 1}, at)), isEmpty);
+      expect(
+        renderThreadRows(NativeRenderSnapshot({'render_thread': false}, at)),
         isEmpty,
       );
     });
 
-    test('counts and the latch wait; rides below the Hold rows', () {
+    test('counts and the average wait; rides below the Hold rows', () {
       final snap = NativeRenderSnapshot({
-        'display_lock': true,
-        'lock_released': 900,
-        'lock_deferred': 14,
-        'lock_unlocked': 2,
-        'lock_waits': 880,
-        'lock_wait_us_total': 880 * 7400,
-        'lock_wait_us_max': 18900,
-        'lock_late': 1,
-        'lock_work_us': 9600,
-        'lock_paint_ticks': 3,
+        'render_thread': true,
+        'rt_every_refresh': false,
+        'rt_swaps': 1800,
+        'rt_new_frames': 900,
+        'rt_repeats': 898,
+        'rt_overruns': 3,
+        'rt_no_tick': 1,
+        'rt_tick_wait_us_total': 1800 * 12300,
         'hold_1': 1,
         'hold_2': 890,
         'hold_3': 1,
         'hold_4plus': 0,
       }, at);
-      const want = 'released 900 · held back 14 · sleep 7.4 avg / 18.9 max ms'
-          ' · draw 9.6 ms · shown 3 refreshes after release'
-          ' · late 1 · unlocked 2';
-      expect(displayLockRows(snap).single.value, want);
-      expect(frameHoldRows(snap).last, (label: 'Lock', value: want));
-      expect(snap.environment()['Pacing: display-lock'], '1');
+      const want = 'refreshes 1800 · new 900 · repeated 898 · overran 3'
+          ' · no tick 1 · wait 12.3 avg ms';
+      expect(renderThreadRows(snap).single.value, want);
+      expect(frameHoldRows(snap).last, (label: 'Sync', value: want));
+      expect(snap.environment()['Pacing: render-thread'], '1 (default)');
+      expect(snap.environment()['Pacing: render-every-refresh'], '0 (default)');
     });
 
-    test('zero waits print a zero average', () {
-      final rows = displayLockRows(
-          NativeRenderSnapshot({'display_lock': true}, at));
-      expect(rows.single.value, contains('sleep 0.0 avg / 0.0 max ms'));
+    test('no refreshes print a zero wait', () {
+      final rows = renderThreadRows(
+          NativeRenderSnapshot({'render_thread': true}, at));
+      expect(rows.single.value, endsWith(' · wait 0.0 avg ms'));
     });
   });
 

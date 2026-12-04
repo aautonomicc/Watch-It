@@ -9,6 +9,10 @@
 #include "include/media_kit_video/video_output.h"
 #include "include/media_kit_video/texture_gl.h"
 #include "include/media_kit_video/texture_sw.h"
+#include "include/media_kit_video/render_thread.h"
+
+#include <math.h>
+#include <string.h>
 
 #include <epoxy/egl.h>
 #include <epoxy/glx.h>
@@ -87,37 +91,12 @@ struct _VideoOutput {
   gboolean update_via_main; /* WATCHIT_MPV_UPDATE_VIA_MAIN=1 */
   gint update_pending;      /* coalesces main-thread update posts */
   gboolean sw_forced;       /* WATCHIT_MPV_SW_RENDER=1 */
-  /* Display lock (see video_output.h). */
-  gboolean display_lock;        /* WATCHIT_DISPLAY_LOCK, default on (H/W) */
-  gint64 lock_signal_us;        /* atomic: stamp of the oldest mpv signal not
-                                   yet released to Flutter, 0 = none */
-  gint64 lock_release_seq;      /* atomic: tick number at which a frame was
-                                   released and not yet taken by populate;
-                                   0 = none, -1 = released outside a tick */
-  gint64 lock_release_time_us;  /* atomic: frame time of the release tick */
-  gint64 lock_last_tick_us;     /* atomic: wall time of the last tick */
-  gboolean lock_deferring;      /* GTK thread: hysteresis state */
-  gint64 stat_lock_released;
-  gint64 stat_lock_deferred;
-  gint64 stat_lock_unlocked;
+  /* Render thread (see render_thread.h); NULL = mpv renders inside the
+   * texture populate on Flutter's raster thread, as before 2026-12-04. */
+  RenderThread* render_thread;
+  gboolean render_thread_wanted; /* WATCHIT_RENDER_THREAD, default on */
+  double display_fps_set;        /* last display-fps-override given to mpv */
 };
-
-// Display-lock state shared by every output: they all sit in one FlView
-// and follow its one frame clock, and the end of Flutter's frame is
-// reported by the present hooks, which know no output.
-static gint64 g_lock_tick_seq = 0;        /* GTK thread */
-static gint64 g_lock_tick_frame_time = 0; /* GTK thread */
-static gint64 g_lock_work_us = 8000;      /* atomic: smoothed time Flutter
-                                             needs from the texture render
-                                             to the end of its frame */
-static gint64 g_lock_render_start_us = 0; /* atomic: start of the render
-                                             being timed, 0 = none */
-static gint64 g_lock_ticks = 1;           /* raster thread: whole refreshes
-                                             added before the aim point */
-static gint64 g_stat_lock_waits = 0;
-static gint64 g_stat_lock_wait_us_total = 0;
-static gint64 g_stat_lock_wait_us_max = 0;
-static gint64 g_stat_lock_late = 0;
 
 static inline void stat_add(gint64* slot, gint64 v) {
   __atomic_fetch_add(slot, v, __ATOMIC_RELAXED);
@@ -143,172 +122,53 @@ void video_output_note_populate(VideoOutput* self,
   stat_max(&self->stat_populate_us_max, populate_us);
 }
 
-// ---- Display lock -------------------------------------------------------
-//
-// Without it three clocks hand a frame along: mpv times it by the audio
-// clock, Flutter starts frames on its own 60 Hz timer, GTK paints on the
-// compositor's clock. Each hand-over rounds up to the next tick of a clock
-// that drifts against the others, so a 30 fps video on a 60 Hz display
-// shows frames for 1, 2 or 3 refreshes instead of always 2.
-//
-// With it the GTK frame clock — the one tied to the display — decides both
-// ends:
-//   1. RELEASE. mpv's new-frame signal is only recorded. The frame clock's
-//      tick hands it to Flutter, so releases happen on display refreshes.
-//      A signal that lands close to a tick would flip between "this tick"
-//      and "the next" from frame to frame; a two-threshold rule (release
-//      when the signal is at least `lo` old, or `hi` old once one frame
-//      was held back) keeps the choice stable.
-//   2. AIM. What decides the refresh a frame is painted on is the moment
-//      Flutter finishes its frame: GTK paints it on the next tick. Flutter
-//      starts frames on its own timer, so that moment would fall anywhere.
-//      Instead the raster thread renders the released frame into the
-//      texture (so mpv can go on to the next one) and then sleeps so that
-//      Flutter's frame will be finished HALF A REFRESH before a tick: at release time + (n + 1/2) refreshes, minus
-//      the measured time Flutter needs from here to the end of its frame
-//      (the present hooks report that end on X11; a fixed 8 ms guess is
-//      used without them). The frame is then painted n + 1 ticks after
-//      its release, and stays on that tick while Flutter's time varies by
-//      less than half a refresh either way. n is the smallest that leaves
-//      Flutter enough time (1 for a fast GPU, 2 when the rest of the frame
-//      takes over about half a refresh) and changes only with hysteresis.
-// Between releases the texture is left alone: a Flutter frame drawn for
-// the UI does not pull a video frame early.
-//
-// mpv still follows the audio clock, so when the video rate and the
-// display rate differ slightly a frame is held one refresh longer or
-// shorter now and then (about once in 25–50 s for 30 fps on 60.04 Hz).
-
-gboolean video_output_get_display_lock(VideoOutput* self) {
-  return self->display_lock;
-}
-
-static void video_output_lock_mark_available(VideoOutput* self) {
-  if (!self->destroyed && self->texture_gl != NULL) {
+// Tells Flutter the texture has a new frame. Upstream media_kit calls the
+// registrar straight from mpv's thread; WATCHIT_MPV_UPDATE_VIA_MAIN=1 goes
+// through the GTK main loop instead (coalesced).
+void video_output_mark_frame_available(VideoOutput* self) {
+  if (self->destroyed || self->texture_gl == NULL) {
+    return;
+  }
+  if (!self->update_via_main) {
     fl_texture_registrar_mark_texture_frame_available(
         self->texture_registrar, FL_TEXTURE(self->texture_gl));
+    return;
+  }
+  if (g_atomic_int_compare_and_exchange(&self->update_pending, 0, 1)) {
+    gdk_threads_add_idle_full(
+        G_PRIORITY_HIGH,
+        [](gpointer data) -> gboolean {
+          VideoOutput* self = (VideoOutput*)data;
+          g_atomic_int_set(&self->update_pending, 0);
+          if (!self->destroyed && self->texture_gl != NULL) {
+            fl_texture_registrar_mark_texture_frame_available(
+                self->texture_registrar, FL_TEXTURE(self->texture_gl));
+          }
+          return G_SOURCE_REMOVE;
+        },
+        self, NULL);
   }
 }
 
-// mpv thread: a new frame (or a redraw) is ready.
-static void video_output_lock_signal(VideoOutput* self) {
-  gint64 now = g_get_monotonic_time();
-  gint64 expected = 0;
-  __atomic_compare_exchange_n(&self->lock_signal_us, &expected, now, FALSE,
-                              __ATOMIC_RELAXED, __ATOMIC_RELAXED);
-  // No frame clock running (window hidden or not mapped yet): nothing
-  // would release the frame, and mpv drops frames nobody renders. Hand it
-  // over directly, as without the lock.
-  gint64 last_tick = stat_get(&self->lock_last_tick_us);
-  if (last_tick == 0 || now - last_tick > 100000) {
-    __atomic_store_n(&self->lock_signal_us, 0, __ATOMIC_RELAXED);
-    __atomic_store_n(&self->lock_release_seq, -1, __ATOMIC_RELAXED);
-    stat_add(&self->stat_lock_unlocked, 1);
-    video_output_lock_mark_available(self);
+// mpv can only lay frames out on display refreshes when it knows the
+// refresh rate, and through the render API nobody tells it. GTK thread.
+static void video_output_sync_display_fps(VideoOutput* self,
+                                          gint64 refresh_us) {
+  if (refresh_us <= 0) {
+    return;
   }
+  double fps = 1e6 / (double)refresh_us;
+  if (self->display_fps_set > 0 &&
+      fabs(fps - self->display_fps_set) / fps < 0.002) {
+    return;
+  }
+  self->display_fps_set = fps;
+  mpv_set_property(self->handle, "display-fps-override", MPV_FORMAT_DOUBLE,
+                   &fps);
 }
 
-// GTK thread, every frame-clock tick.
-static void video_output_lock_tick(VideoOutput* self, GdkFrameClock* clock) {
-  gint64 frame_time = gdk_frame_clock_get_frame_time(clock);
-  gint64 refresh = stat_get(&self->stat_gdk_refresh_us);
-  if (refresh <= 0) {
-    refresh = 16667;
-  }
-  if (frame_time != g_lock_tick_frame_time) {  // once per tick, not per output
-    g_lock_tick_frame_time = frame_time;
-    g_lock_tick_seq++;
-  }
-  gint64 seq = g_lock_tick_seq;
-  __atomic_store_n(&self->lock_last_tick_us, g_get_monotonic_time(),
-                   __ATOMIC_RELAXED);
-  if (!self->display_lock) {
-    return;
-  }
-  gint64 stamp = stat_get(&self->lock_signal_us);
-  if (stamp == 0) {
-    return;
-  }
-  gint64 age = frame_time - stamp;
-  gint64 threshold = self->lock_deferring ? refresh * 5 / 16 : refresh / 16;
-  if (age < threshold) {
-    self->lock_deferring = TRUE;
-    stat_add(&self->stat_lock_deferred, 1);
-    return;
-  }
-  if (age < refresh) {
-    self->lock_deferring = FALSE;
-  }
-  __atomic_store_n(&self->lock_signal_us, 0, __ATOMIC_RELAXED);
-  __atomic_store_n(&self->lock_release_time_us, frame_time, __ATOMIC_RELAXED);
-  __atomic_store_n(&self->lock_release_seq, seq, __ATOMIC_RELAXED);
-  stat_add(&self->stat_lock_released, 1);
-  video_output_lock_mark_available(self);
-}
-
-gint64 video_output_lock_take(VideoOutput* self) {
-  return __atomic_exchange_n(&self->lock_release_seq, 0, __ATOMIC_RELAXED);
-}
-
-void video_output_lock_before_render(VideoOutput* self, gint64 release_seq) {
-  if (release_seq <= 0) {
-    return;
-  }
-  gint64 refresh = stat_get(&self->stat_gdk_refresh_us);
-  if (refresh <= 0) {
-    refresh = 16667;
-  }
-  gint64 work = stat_get(&g_lock_work_us);
-  // Refreshes needed so the latest start (one refresh after the release,
-  // Flutter's timer at its worst) still ends at the aim point: the
-  // smallest n with n + 1/2 >= 1 + work / refresh. Move up a little late
-  // and down a lot late, so n does not flip while the work time hovers.
-  gint64 sixteenths = work * 16 / refresh;  // work in 1/16 refresh
-  gint64 n = g_lock_ticks;
-  if (sixteenths > (n - 1) * 16 + 9) {
-    n++;
-  } else if (n > 1 && sixteenths < (n - 2) * 16 + 5) {
-    n--;
-  }
-  n = CLAMP(n, 1, 3);
-  // WATCHIT_DISPLAY_LOCK_TICKS=1..3 fixes n (testing, and a tester's A/B).
-  static gint64 forced_ticks = -1;
-  if (forced_ticks < 0) {
-    const gchar* env = g_getenv("WATCHIT_DISPLAY_LOCK_TICKS");
-    forced_ticks = env ? CLAMP(g_ascii_strtoll(env, NULL, 10), 0, 3) : 0;
-  }
-  if (forced_ticks > 0) {
-    n = forced_ticks;
-  }
-  g_lock_ticks = n;
-  gint64 aim = stat_get(&self->lock_release_time_us) + n * refresh +
-               refresh / 2;
-  gint64 now = g_get_monotonic_time();
-  gint64 wait = aim - work - now;
-  if (wait > 0 && wait < 5 * refresh) {
-    g_usleep((gulong)wait);
-    stat_add(&g_stat_lock_waits, 1);
-    stat_add(&g_stat_lock_wait_us_total, wait);
-    stat_max(&g_stat_lock_wait_us_max, wait);
-  } else if (wait < -refresh / 2) {
-    stat_add(&g_stat_lock_late, 1);  // will miss its tick
-  }
-  __atomic_store_n(&g_lock_render_start_us, g_get_monotonic_time(),
-                   __ATOMIC_RELAXED);
-}
-
-void video_output_lock_end_of_frame(void) {
-  gint64 start =
-      __atomic_exchange_n(&g_lock_render_start_us, 0, __ATOMIC_RELAXED);
-  if (start == 0) {
-    return;
-  }
-  gint64 work = g_get_monotonic_time() - start;
-  if (work < 0 || work > 200000) {
-    return;
-  }
-  gint64 smoothed = (stat_get(&g_lock_work_us) * 7 + work) / 8;
-  __atomic_store_n(&g_lock_work_us, smoothed, __ATOMIC_RELAXED);
+RenderThread* video_output_get_render_thread(VideoOutput* self) {
+  return self->render_thread;
 }
 
 gint64 video_output_update_stamp(VideoOutput* self) {
@@ -460,7 +320,10 @@ static gboolean video_output_tick_cb(GtkWidget* widget,
   if (refresh > 0) {
     __atomic_store_n(&self->stat_gdk_refresh_us, refresh, __ATOMIC_RELAXED);
   }
-  video_output_lock_tick(self, clock);
+  if (self->render_thread != NULL) {
+    render_thread_tick(self->render_thread, refresh);
+    video_output_sync_display_fps(self, refresh);
+  }
   return G_SOURCE_CONTINUE;
 }
 
@@ -569,16 +432,12 @@ void video_output_get_render_stats(VideoOutput* self,
   out->egl_version = self->egl_version;
   out->update_via_main = self->update_via_main;
   out->sw_forced = self->sw_forced;
-  out->display_lock = self->display_lock;
-  out->lock_released = stat_get(&self->stat_lock_released);
-  out->lock_deferred = stat_get(&self->stat_lock_deferred);
-  out->lock_unlocked = stat_get(&self->stat_lock_unlocked);
-  out->lock_waits = stat_get(&g_stat_lock_waits);
-  out->lock_wait_us_total = stat_get(&g_stat_lock_wait_us_total);
-  out->lock_wait_us_max = stat_get(&g_stat_lock_wait_us_max);
-  out->lock_late = stat_get(&g_stat_lock_late);
-  out->lock_work_us = stat_get(&g_lock_work_us);
-  out->lock_paint_ticks = __atomic_load_n(&g_lock_ticks, __ATOMIC_RELAXED) + 1;
+  out->render_thread = self->render_thread != NULL;
+  if (self->render_thread != NULL) {
+    render_thread_get_stats(self->render_thread, &out->rt);
+  } else {
+    memset(&out->rt, 0, sizeof(out->rt));
+  }
 }
 
 G_DEFINE_TYPE(VideoOutput, video_output, G_TYPE_OBJECT)
@@ -604,6 +463,14 @@ static void video_output_dispose(GObject* object) {
   if (self->texture_gl) {
     fl_texture_registrar_unregister_texture(self->texture_registrar,
                                             FL_TEXTURE(self->texture_gl));
+
+    // The render thread owns the EGL context; it has to give it back before
+    // the render context can be freed here.
+    if (self->render_thread != NULL) {
+      RenderThread* render_thread = self->render_thread;
+      self->render_thread = NULL;
+      render_thread_free(render_thread);
+    }
 
     // GDK's GLX binding would make the eglMakeCurrent below fail silently
     // and mpv_render_context_free would run without our context current.
@@ -721,15 +588,9 @@ static void video_output_init(VideoOutput* self) {
   self->update_via_main = FALSE;
   self->update_pending = 0;
   self->sw_forced = FALSE;
-  self->display_lock = FALSE;
-  self->lock_signal_us = 0;
-  self->lock_release_seq = 0;
-  self->lock_release_time_us = 0;
-  self->lock_last_tick_us = 0;
-  self->lock_deferring = FALSE;
-  self->stat_lock_released = 0;
-  self->stat_lock_deferred = 0;
-  self->stat_lock_unlocked = 0;
+  self->render_thread = NULL;
+  self->render_thread_wanted = FALSE;
+  self->display_fps_set = 0;
   g_mutex_init(&self->mutex);
 }
 
@@ -903,35 +764,11 @@ static gboolean video_output_init_hw(VideoOutput* self) {
                 stat_add(&self->stat_update_count, 1);
                 __atomic_store_n(&self->last_update_us,
                                  g_get_monotonic_time(), __ATOMIC_RELAXED);
-                if (self->display_lock) {
-                  video_output_lock_signal(self);
+                if (self->render_thread != NULL) {
+                  render_thread_signal_update(self->render_thread);
                   return;
                 }
-                if (self->update_via_main) {
-                  // A/B knob: the embedder API documents
-                  // MarkExternalTextureFrameAvailable as a platform-thread
-                  // call; upstream media_kit calls it straight from mpv's
-                  // thread. Route through the GTK main loop (coalesced).
-                  if (g_atomic_int_compare_and_exchange(&self->update_pending,
-                                                        0, 1)) {
-                    gdk_threads_add_idle_full(
-                        G_PRIORITY_HIGH,
-                        [](gpointer data) -> gboolean {
-                          VideoOutput* self = (VideoOutput*)data;
-                          g_atomic_int_set(&self->update_pending, 0);
-                          if (!self->destroyed && self->texture_gl != NULL) {
-                            fl_texture_registrar_mark_texture_frame_available(
-                                self->texture_registrar,
-                                FL_TEXTURE(self->texture_gl));
-                          }
-                          return G_SOURCE_REMOVE;
-                        },
-                        self, NULL);
-                  }
-                  return;
-                }
-                fl_texture_registrar_mark_texture_frame_available(
-                    self->texture_registrar, FL_TEXTURE(self->texture_gl));
+                video_output_mark_frame_available(self);
               },
               self);
           success = TRUE;
@@ -1006,8 +843,10 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
   //   WATCHIT_MPV_BLOCK_FOR_TARGET_TIME 1 = stock blocking render call
   //                                     (default 0 = non-blocking)
   const gchar* video_sync = g_getenv("WATCHIT_MPV_VIDEO_SYNC");
-  mpv_set_option_string(self->handle, "video-sync",
-                        (video_sync && *video_sync) ? video_sync : "audio");
+  if (!(video_sync && *video_sync)) {
+    video_sync = "audio";  // "display-resample" once the render thread runs
+  }
+  mpv_set_option_string(self->handle, "video-sync", video_sync);
   // Causes frame drops with `pulse` audio output. (SlotSun/dart_simple_live#42)
   // mpv_set_option_string(self->handle, "video-timing-offset", "0");
   //
@@ -1020,16 +859,14 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
   // of ~25 ms lands the frame centred on its target (±8 ms) with zero
   // blocking. The stock 50 ms would show video ~25 ms early.
   //
-  // W@tch (2026-12-04): WATCHIT_DISPLAY_LOCK=1 (default off, H/W path only)
-  // times the hand-over by the display's refresh; `0` is the behaviour
-  // above. A locked frame reaches the screen two or three refreshes
-  // after its release plus up to one waiting for the release, so mpv's
-  // stock 50 ms lead fits.
-  const gchar* display_lock = g_getenv("WATCHIT_DISPLAY_LOCK");
-  // OFF unless WATCHIT_DISPLAY_LOCK=1 (2026-12-04): the only run on real
-  // hardware so far (Intel UHD, Cinnamon) played 30 fps video at 20.
-  self->display_lock = display_lock && g_strcmp0(display_lock, "1") == 0;
-  const gchar* default_offset = self->display_lock ? "0.05" : "0.025";
+  // W@tch (2026-12-04): with the render thread (WATCHIT_RENDER_THREAD,
+  // default on, H/W path only — see render_thread.h) mpv renders on its
+  // own thread and is told about every display refresh, and `video-sync`
+  // defaults to "display-resample". `0` is the behaviour above.
+  const gchar* render_thread_env = g_getenv("WATCHIT_RENDER_THREAD");
+  self->render_thread_wanted =
+      !(render_thread_env && g_strcmp0(render_thread_env, "0") == 0);
+  const gchar* default_offset = "0.025";
   const gchar* timing_offset = g_getenv("WATCHIT_MPV_TIMING_OFFSET");
   mpv_set_option_string(
       self->handle, "video-timing-offset",
@@ -1050,13 +887,6 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
   if (self->sw_forced) {
     self->configuration.enable_hardware_acceleration = FALSE;
   }
-  g_print("media_kit: VideoOutput: pacing video-sync=%s timing-offset=%s "
-          "block-for-target-time=%d update-via-main=%d sw-render=%d "
-          "display-lock=%d\n",
-          (video_sync && *video_sync) ? video_sync : "audio",
-          (timing_offset && *timing_offset) ? timing_offset : default_offset,
-          self->block_for_target_time, self->update_via_main,
-          self->sw_forced, self->display_lock);
   video_output_observe_view(self, view);
   gboolean hardware_acceleration_supported = FALSE;
   if (self->configuration.enable_hardware_acceleration) {
@@ -1065,6 +895,35 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
                                               FL_TEXTURE(self->texture_gl))) {
       if (video_output_init_hw(self)) {
         hardware_acceleration_supported = TRUE;
+        if (self->render_thread_wanted) {
+          self->render_thread = render_thread_new(self);
+        }
+        if (self->render_thread != NULL) {
+          const gchar* forced = g_getenv("WATCHIT_MPV_VIDEO_SYNC");
+          if (!(forced && *forced)) {
+            video_sync = "display-resample";
+            mpv_set_property_string(self->handle, "video-sync", video_sync);
+          }
+          // The monitor's nominal rate until the frame clock reports its
+          // own (video_output_sync_display_fps).
+          double fps = 60.0;
+          if (view != NULL && GTK_IS_WIDGET(view)) {
+            GdkWindow* window = gtk_widget_get_window(GTK_WIDGET(view));
+            GdkMonitor* monitor =
+                window != NULL
+                    ? gdk_display_get_monitor_at_window(
+                          gdk_window_get_display(window), window)
+                    : NULL;
+            gint mhz = monitor != NULL ? gdk_monitor_get_refresh_rate(monitor)
+                                       : 0;
+            if (mhz > 0) {
+              fps = mhz / 1000.0;
+            }
+          }
+          self->display_fps_set = fps;
+          mpv_set_property(self->handle, "display-fps-override",
+                           MPV_FORMAT_DOUBLE, &fps);
+        }
       } else {
         fl_texture_registrar_unregister_texture(texture_registrar,
                                                 FL_TEXTURE(self->texture_gl));
@@ -1080,7 +939,6 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
 #ifdef MPV_RENDER_API_TYPE_SW
   if (!hardware_acceleration_supported) {
     g_printerr("media_kit: VideoOutput: S/W rendering.\n");
-    self->display_lock = FALSE;  // the lock is built on the texture path
     // H/W rendering failed. Fallback to S/W rendering.
     self->pixel_buffer = g_new0(guint8, SW_RENDERING_PIXEL_BUFFER_SIZE);
     self->texture_gl = NULL;
@@ -1143,6 +1001,13 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
     }
   }
 #endif
+  g_print("media_kit: VideoOutput: pacing render-thread=%d video-sync=%s "
+          "timing-offset=%s block-for-target-time=%d update-via-main=%d "
+          "sw-render=%d\n",
+          self->render_thread != NULL, video_sync,
+          (timing_offset && *timing_offset) ? timing_offset : default_offset,
+          self->block_for_target_time, self->update_via_main,
+          self->sw_forced);
   return self;
 }
 

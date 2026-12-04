@@ -132,6 +132,33 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
   TextureGL* self = TEXTURE_GL(texture);
   VideoOutput* video_output = self->video_output;
 
+  // W@tch: with the render thread, mpv draws elsewhere; take the texture it
+  // published. Nothing here waits for mpv.
+  RenderThread* render_thread = video_output_get_render_thread(video_output);
+  if (render_thread != NULL) {
+    gboolean resized = FALSE;
+    if (render_thread_populate(render_thread, name, width, height,
+                               &resized)) {
+      *target = GL_TEXTURE_2D;
+      if (resized) {
+        video_output_notify_texture_update(video_output);
+      }
+      return TRUE;
+    }
+    if (self->name == 0) {
+      glGenTextures(1, &self->name);
+      glBindTexture(GL_TEXTURE_2D, self->name);
+      glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA,
+                   GL_UNSIGNED_BYTE, NULL);
+      glBindTexture(GL_TEXTURE_2D, 0);
+    }
+    *target = GL_TEXTURE_2D;
+    *name = self->name;
+    *width = 1;
+    *height = 1;
+    return TRUE;
+  }
+
   gint32 required_width = (guint32)video_output_get_width(video_output);
   gint32 required_height = (guint32)video_output_get_height(video_output);
   
@@ -221,29 +248,7 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
       // Flutter's context is already current, so we're ready to render
     }
     
-    // W@tch display lock: take a video frame only when the frame clock
-    // released one (see video_output.cc). A Flutter frame drawn for the UI
-    // alone leaves the texture as it is.
-    gboolean display_lock = video_output_get_display_lock(video_output);
-    gint64 release_seq =
-        display_lock ? video_output_lock_take(video_output) : -1;
-    gboolean forced = first_frame || resize;
-    gboolean locked_new_frame = FALSE;
-    gboolean do_render = TRUE;
-    if (display_lock) {
-      if (release_seq == 0 && !forced) {
-        do_render = FALSE;
-      } else {
-        locked_new_frame =
-            (mpv_render_context_update(
-                 video_output_get_render_context(video_output)) &
-             MPV_RENDER_UPDATE_FRAME) != 0;
-        if (!locked_new_frame && !forced) {
-          do_render = FALSE;  // nothing new from mpv after all
-        }
-      }
-    }
-    if (do_render) {
+    {
     // Save Flutter's current context
     gint64 populate_t0 = g_get_monotonic_time();
     EGLDisplay flutter_display = eglGetCurrentDisplay();
@@ -286,11 +291,8 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     // W@tch: populate also runs for Flutter frames that only redraw the UI;
     // ask mpv whether this render will take a new video frame, for the
     // frame-hold counters.
-    gboolean new_frame =
-        display_lock
-            ? locked_new_frame
-            : (mpv_render_context_update(render_context) &
-               MPV_RENDER_UPDATE_FRAME) != 0;
+    gboolean new_frame = (mpv_render_context_update(render_context) &
+                          MPV_RENDER_UPDATE_FRAME) != 0;
     gint64 render_t0 = g_get_monotonic_time();
     mpv_render_context_render(render_context, params);
     gint64 render_t1 = g_get_monotonic_time();
@@ -308,23 +310,10 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     video_output_note_populate(video_output, render_t1 - render_t0,
                                g_get_monotonic_time() - populate_t0);
     gint64 frame_stamp = video_output_update_stamp(video_output);
-    // W@tch display lock: the frame is in the texture and mpv is free to
-    // prepare the next one; now hold Flutter's frame back so that it ends
-    // at the aim point. (Sleeping BEFORE the render kept mpv waiting for
-    // it: with a two-refresh aim each frame took three refreshes and a
-    // 30 fps video played at 20, 2026-12-04.)
-    if (locked_new_frame) {
-      video_output_lock_before_render(video_output, release_seq);
-    }
-    // Note the new frame for the hold counters only AFTER the lock's sleep:
-    // noted before it, the GTK paint of the PREVIOUS frame (which happens
-    // during the sleep) took this frame's stamp, and the Hold row then
-    // counted frames wrongly whenever the lock was on (the test3 card:
-    // 1083 frames counted of 1328 released, a third of them at 4x+).
     if (new_frame) {
       video_output_note_new_frame_at(video_output, frame_stamp);
     }
-    }  // do_render
+    }
   }
   
   *target = GL_TEXTURE_2D;

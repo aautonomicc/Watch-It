@@ -28,6 +28,13 @@ const kPlaybackStatsProperties = <String>[
   'audio-codec',
   'video-sync',
   'display-fps',
+  'estimated-display-fps',
+  'vsync-ratio',
+  'vsync-jitter',
+  'mistimed-frame-count',
+  'vo-delayed-frame-count',
+  'video-speed-correction',
+  'audio-speed-correction',
 ];
 
 /// One overlay row: a short label and its value.
@@ -333,8 +340,11 @@ class NativeRenderSnapshot {
           '${gdkRefreshMs != null ? ' · refresh ${gdkRefreshMs!.toStringAsFixed(2)} ms' : ''}',
       'Pacing: update-via-main': flag('update_via_main') ? '1' : '0 (default)',
       'Pacing: sw-render': flag('sw_forced') ? '1' : '0 (default)',
-      if (raw.containsKey('display_lock'))
-        'Pacing: display-lock': flag('display_lock') ? '1' : '0 (default)',
+      if (raw.containsKey('render_thread')) ...{
+        'Pacing: render-thread': flag('render_thread') ? '1 (default)' : '0',
+        'Pacing: render-every-refresh':
+            flag('rt_every_refresh') ? '1' : '0 (default)',
+      },
       if (raw.containsKey('present_hooks')) ...{
         'Present: hooks': flag('present_hooks') ? 'on' : 'off',
         'Present: downscale': count('present_downscale') > 1
@@ -512,7 +522,7 @@ List<PlaybackStatsRow> frameHoldRows(NativeRenderSnapshot? cur) {
             ' / ${(cur.count('lat_us_max') / 1000).toStringAsFixed(1)} max ms'
             ' · over 4 refreshes ${cur.count('lat_over4')}',
       ),
-    ...displayLockRows(cur),
+    ...renderThreadRows(cur),
   ];
 }
 
@@ -531,45 +541,40 @@ List<PlaybackStatsRow> holdBeforeCardRows(NativeRenderSnapshot? atOpen) {
   ];
   final total = h.fold<int>(0, (a, b) => a + b);
   if (total == 0) return const [];
-  final lock = atOpen.raw['display_lock'] == true;
   return [
     (
       label: 'Before card',
       value: '1× ${h[0]} · 2× ${h[1]} · 3× ${h[2]} · 4×+ ${h[3]}'
           ' refreshes ($total frames'
           ' · ${(h[1] * 100 / total).toStringAsFixed(0)}% at 2×)'
-          ' · slow paints ${atOpen.count('hold_slow_paint')}'
-          '${lock ? ' · released ${atOpen.count('lock_released')}'
-              ' · late ${atOpen.count('lock_late')}' : ''}',
+          ' · slow paints ${atOpen.count('hold_slow_paint')}',
     ),
   ];
 }
 
-/// The `Lock` row: what the display lock did since playback started.
-/// `released` are frames handed to Flutter on a display refresh, `held
-/// back` those kept one refresh longer so the choice of refresh stays
-/// steady, `sleep` the raster thread's wait before rendering a frame so
-/// that it is finished half a refresh before a tick, `draw` the smoothed
-/// time Flutter needs after that render, `shown` how many refreshes after
-/// its release a frame is painted, `late` frames that reached the render
-/// too late for their refresh, and `unlocked` frames handed over with no
-/// frame clock running. Empty when the lock is off or the plugin does not
-/// report it.
-List<PlaybackStatsRow> displayLockRows(NativeRenderSnapshot? cur) {
-  if (cur == null || cur.raw['display_lock'] != true) return const [];
-  final waits = cur.count('lock_waits');
-  final avg = waits > 0 ? cur.count('lock_wait_us_total') / waits / 1000 : 0.0;
+/// The `Sync` row: what mpv's own render thread did since playback
+/// started. `refreshes` are the display refreshes it reported to mpv, of
+/// which `new` carried a new video frame and `repeated` showed the same one
+/// again (a 30 fps video on a 60 Hz display should read half and half);
+/// `overran` are renders that were still running when a refresh passed,
+/// `no tick` refreshes counted by the clock on the wall because the frame
+/// clock was not running, and `wait` the average time a finished frame
+/// waited for its refresh. Empty when the thread is off or the plugin does
+/// not report it.
+List<PlaybackStatsRow> renderThreadRows(NativeRenderSnapshot? cur) {
+  if (cur == null || cur.raw['render_thread'] != true) return const [];
+  final swaps = cur.count('rt_swaps');
+  final wait =
+      swaps > 0 ? cur.count('rt_tick_wait_us_total') / swaps / 1000 : 0.0;
   return [
     (
-      label: 'Lock',
-      value: 'released ${cur.count('lock_released')}'
-          ' · held back ${cur.count('lock_deferred')}'
-          ' · sleep ${avg.toStringAsFixed(1)} avg'
-          ' / ${(cur.count('lock_wait_us_max') / 1000).toStringAsFixed(1)} max ms'
-          ' · draw ${(cur.count('lock_work_us') / 1000).toStringAsFixed(1)} ms'
-          ' · shown ${cur.count('lock_paint_ticks')} refreshes after release'
-          ' · late ${cur.count('lock_late')}'
-          ' · unlocked ${cur.count('lock_unlocked')}',
+      label: 'Sync',
+      value: 'refreshes $swaps'
+          ' · new ${cur.count('rt_new_frames')}'
+          ' · repeated ${cur.count('rt_repeats')}'
+          ' · overran ${cur.count('rt_overruns')}'
+          ' · no tick ${cur.count('rt_no_tick')}'
+          ' · wait ${wait.toStringAsFixed(1)} avg ms',
     ),
   ];
 }

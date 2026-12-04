@@ -298,9 +298,6 @@ void hook_read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format,
   if (scaled) {
     add(&g_scaled_count, 1);
   }
-  // Display lock: Flutter's frame is complete here. Tell the lock, which
-  // times how long Flutter needs after the video texture render.
-  video_output_lock_end_of_frame();
 }
 
 void hook_tex_image_2d(GLenum target, GLint level, GLint internalformat,
