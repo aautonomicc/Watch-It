@@ -200,6 +200,24 @@ static void media_kit_video_plugin_handle_method_call(
                                fl_value_new_int(st.frame_end_count));
       fl_value_set_string_take(result, "frame_upload_count",
                                fl_value_new_int(st.frame_upload_count));
+      fl_value_set_string_take(result, "pace_ticks",
+                               fl_value_new_int(st.pace_ticks));
+      fl_value_set_string_take(result, "pace_active",
+                               fl_value_new_bool(st.pace_active));
+      fl_value_set_string_take(result, "pace_shown",
+                               fl_value_new_int(st.pace_shown));
+      fl_value_set_string_take(result, "pace_held_back",
+                               fl_value_new_int(st.pace_held_back));
+      fl_value_set_string_take(result, "pace_late",
+                               fl_value_new_int(st.pace_late));
+      fl_value_set_string_take(result, "pace_skipped",
+                               fl_value_new_int(st.pace_skipped));
+      fl_value_set_string_take(result, "pace_ready_early",
+                               fl_value_new_int(st.pace_ready_early));
+      fl_value_set_string_take(result, "pace_ready_just",
+                               fl_value_new_int(st.pace_ready_just));
+      fl_value_set_string_take(result, "pace_ready_late",
+                               fl_value_new_int(st.pace_ready_late));
       // The embedder's X11 present copies (see present_hooks.h).
       PresentHookStats ph = {};
       present_hooks_get_stats(&ph);

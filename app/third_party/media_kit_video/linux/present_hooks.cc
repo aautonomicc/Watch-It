@@ -43,6 +43,41 @@ GLuint g_scratch_fbo = 0, g_scratch_rb = 0;
 gint g_scratch_w = 0, g_scratch_h = 0;
 gboolean g_scale_broken = FALSE;
 
+// --- Frame pacing (see present_hooks.h) ---------------------------------
+// Flutter frames are read back into these slots instead of the embedder's
+// own buffer, and the GTK-side upload picks which slot goes on screen.
+// Pixel data is guarded by the embedder's frame mutex (held around both
+// the readback and the upload); the fields by |g_frame_mutex|.
+#define PACE_SLOTS 3
+struct PaceSlot {
+  guint8* data;
+  gsize capacity;
+  gboolean valid;
+  gint fw, fh;      // frame size as Flutter rendered it
+  gint cw, ch;      // size stored
+  gint64 seq;       // readback order
+  gint64 serial;    // video frame in this Flutter frame, 0 = none
+  gint64 due_tick;  // first display tick it may be shown on
+};
+PaceSlot g_slot[PACE_SLOTS];
+gboolean g_trace = FALSE;       // WATCHIT_PRESENT_TRACE=1: log every event
+gint g_pace_ticks = 2;          // WATCHIT_PRESENT_HOLD_TICKS, 0 = off
+gint g_pace_outputs = 0;        // live outputs that publish on ticks
+gboolean g_last_in_slot = FALSE;  // the newest readback went into a slot
+gint64 g_slot_seq = 0;
+gint64 g_shown_seq = 0;         // seq of the slot last uploaded
+gint64 g_shown_serial = 0;      // video frame last put on screen
+gint64 g_shown_frame_time = 0;  // frame time of the paint that showed it
+// What the populate of the Flutter frame being rastered handed over.
+gint64 g_note_serial = 0, g_note_pub_tick = 0;
+// Display ticks (GTK thread writes).
+gint64 g_tick_seq = 0, g_tick_wall_us = 0, g_tick_frame_time = 0;
+gint64 g_tick_refresh_us = 16667;
+// Counters since the last reset.
+gint64 g_pace_hold[4], g_pace_gaps, g_pace_hold_max_us;
+gint64 g_pace_shown, g_pace_held_back, g_pace_late, g_pace_skipped;
+gint64 g_pace_ready_early, g_pace_ready_just, g_pace_ready_late;
+
 gint64 g_readback_count, g_wait_us, g_copy_us;
 gint64 g_upload_count, g_upload_us;
 gint64 g_scaled_count, g_opaque_count;
@@ -269,6 +304,44 @@ void hook_read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format,
   glFinish();
   gint64 t1 = g_get_monotonic_time();
 
+  // Pacing: read into a slot of our own. Never the slot on screen, nor
+  // the newest one still waiting for its tick.
+  void* embedder_pixels = pixels;
+  PaceSlot* slot = nullptr;
+  g_mutex_lock(&g_frame_mutex);
+  if (g_pace_ticks > 0 && g_pace_outputs > 0) {
+    gint newest = -1;
+    for (gint i = 0; i < PACE_SLOTS; i++) {
+      if (g_slot[i].valid && g_slot[i].seq > g_shown_seq &&
+          (newest < 0 || g_slot[i].seq > g_slot[newest].seq)) {
+        newest = i;
+      }
+    }
+    for (gint i = 0; i < PACE_SLOTS; i++) {
+      if (i == newest || (g_slot[i].valid && g_slot[i].seq == g_shown_seq)) {
+        continue;
+      }
+      slot = &g_slot[i];
+      break;
+    }
+    if (slot != nullptr) {
+      slot->valid = FALSE;
+      gsize need = (gsize)w * (gsize)h * 4;
+      if (slot->capacity < need) {
+        g_free(slot->data);
+        slot->data = (guint8*)g_try_malloc(need);
+        slot->capacity = slot->data != nullptr ? need : 0;
+      }
+      if (slot->data == nullptr) {
+        slot = nullptr;
+      }
+    }
+  }
+  g_mutex_unlock(&g_frame_mutex);
+  if (slot != nullptr) {
+    pixels = slot->data;
+  }
+
   gint cw = w, ch = h;
   gboolean scaled = FALSE;
   if (g_downscale > 1) {
@@ -285,11 +358,41 @@ void hook_read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format,
   gint64 t2 = g_get_monotonic_time();
 
   g_mutex_lock(&g_frame_mutex);
-  g_frame_ptr = pixels;
+  g_frame_ptr = embedder_pixels;
   g_frame_w = w;
   g_frame_h = h;
   g_copy_w = cw;
   g_copy_h = ch;
+  // The video frame this Flutter frame carries, if its texture was drawn.
+  gint64 serial = g_note_serial, pub_tick = g_note_pub_tick;
+  g_note_serial = 0;
+  g_note_pub_tick = 0;
+  g_last_in_slot = slot != nullptr;
+  if (slot != nullptr) {
+    slot->valid = TRUE;
+    slot->fw = w;
+    slot->fh = h;
+    slot->cw = cw;
+    slot->ch = ch;
+    slot->seq = ++g_slot_seq;
+    slot->serial = serial;
+    slot->due_tick = serial != 0 ? pub_tick + g_pace_ticks : 0;
+    if (g_trace) {
+      g_printerr("pace end   t=%" G_GINT64_FORMAT " seq=%" G_GINT64_FORMAT
+                 " video=%" G_GINT64_FORMAT " pub=%" G_GINT64_FORMAT
+                 " due=%" G_GINT64_FORMAT " tick=%" G_GINT64_FORMAT
+                 " +%" G_GINT64_FORMAT "us\n",
+                 t2 / 1000, slot->seq, serial, pub_tick, slot->due_tick,
+                 g_tick_seq, t2 - g_tick_wall_us);
+    }
+    if (serial != 0 && serial != g_shown_serial) {
+      // How much room the frame had: the next paint is tick + 1.
+      gint64 margin = slot->due_tick - (g_tick_seq + 1);
+      add(margin > 0 ? &g_pace_ready_early
+                     : margin == 0 ? &g_pace_ready_just : &g_pace_ready_late,
+          1);
+    }
+  }
   g_mutex_unlock(&g_frame_mutex);
 
   add(&g_readback_count, 1);
@@ -309,6 +412,80 @@ void hook_tex_image_2d(GLenum target, GLint level, GLint internalformat,
     gboolean is_frame = pixels == g_frame_ptr && w == g_frame_w &&
                         h == g_frame_h;
     gint cw = g_copy_w, ch = g_copy_h;
+    if (is_frame && g_last_in_slot) {
+      // Pacing: the newest slot whose tick has come; until then the one
+      // already on screen.
+      gboolean clock_live =
+          g_tick_wall_us != 0 &&
+          g_get_monotonic_time() - g_tick_wall_us < 100000;
+      PaceSlot* pick = nullptr;
+      PaceSlot* shown = nullptr;
+      PaceSlot* oldest = nullptr;
+      gboolean waiting = FALSE;
+      for (gint i = 0; i < PACE_SLOTS; i++) {
+        PaceSlot* c = &g_slot[i];
+        if (!c->valid || c->fw != w || c->fh != h) {
+          continue;
+        }
+        if (c->seq == g_shown_seq) {
+          shown = c;
+        }
+        if (oldest == nullptr || c->seq < oldest->seq) {
+          oldest = c;
+        }
+        if (clock_live && c->due_tick > g_tick_seq) {
+          waiting = waiting || c->seq > g_shown_seq;
+          continue;
+        }
+        if (pick == nullptr || c->seq > pick->seq) {
+          pick = c;
+        }
+      }
+      if (pick == nullptr || (shown != nullptr && pick->seq < shown->seq)) {
+        pick = shown != nullptr ? shown : oldest;
+      }
+      if (g_trace && pick != nullptr) {
+        g_printerr("pace paint t=%" G_GINT64_FORMAT " tick=%" G_GINT64_FORMAT
+                   " seq=%" G_GINT64_FORMAT " video=%" G_GINT64_FORMAT
+                   " was=%" G_GINT64_FORMAT "%s\n",
+                   g_get_monotonic_time() / 1000, g_tick_seq, pick->seq,
+                   pick->serial, g_shown_seq, waiting ? " (newer waits)" : "");
+      }
+      if (pick != nullptr) {
+        pixels = pick->data;
+        cw = pick->cw;
+        ch = pick->ch;
+        if (waiting && pick == shown) {
+          add(&g_pace_held_back, 1);
+        }
+        g_shown_seq = pick->seq;
+        if (pick->serial != 0 && pick->serial != g_shown_serial) {
+          gint64 refresh = g_tick_refresh_us > 0 ? g_tick_refresh_us : 16667;
+          add(&g_pace_shown, 1);
+          if (clock_live && g_tick_seq > pick->due_tick) {
+            add(&g_pace_late, 1);
+          }
+          if (g_shown_serial != 0 && pick->serial > g_shown_serial + 1) {
+            add(&g_pace_skipped, pick->serial - g_shown_serial - 1);
+          }
+          gint64 held = g_tick_frame_time - g_shown_frame_time;
+          if (g_shown_frame_time != 0 && held > 0) {
+            if (held > G_USEC_PER_SEC) {
+              add(&g_pace_gaps, 1);
+            } else {
+              gint64 n = (held + refresh / 2) / refresh;
+              n = CLAMP(n, 1, 4);
+              add(&g_pace_hold[n - 1], 1);
+              if (held > get(&g_pace_hold_max_us)) {
+                __atomic_store_n(&g_pace_hold_max_us, held, __ATOMIC_RELAXED);
+              }
+            }
+          }
+          g_shown_serial = pick->serial;
+          g_shown_frame_time = g_tick_frame_time;
+        }
+      }
+    }
     g_mutex_unlock(&g_frame_mutex);
     if (is_frame) {
       // The embedder uploading the frame for GDK to draw. The buffer holds
@@ -379,6 +556,11 @@ void present_hooks_install(void) {
   // judder (GTK thread ~80 ms per painted frame with GDK's alpha branch,
   // ~9 ms without), and the picture is identical.
   g_opaque = !env_off("WATCHIT_PRESENT_OPAQUE");
+  g_trace = g_strcmp0(g_getenv("WATCHIT_PRESENT_TRACE"), "1") == 0;
+  const gchar* hold = g_getenv("WATCHIT_PRESENT_HOLD_TICKS");
+  if (hold != nullptr && *hold != '\0') {
+    g_pace_ticks = CLAMP(atoi(hold), 0, 4);
+  }
 
   g_mutex_lock(&g_resolve_mutex);
   g_orig_read = epoxy_glReadPixels;
@@ -387,8 +569,9 @@ void present_hooks_install(void) {
   epoxy_glTexImage2D = hook_tex_image_2d;
   g_installed = TRUE;
   g_mutex_unlock(&g_resolve_mutex);
-  g_printerr("watchit: present hooks on · downscale %d · opaque %d\n",
-             g_downscale, g_opaque ? 1 : 0);
+  g_printerr(
+      "watchit: present hooks on · downscale %d · opaque %d · hold ticks %d\n",
+      g_downscale, g_opaque ? 1 : 0, g_pace_ticks);
   g_once_init_leave(&once, 1);
 }
 
@@ -404,9 +587,80 @@ void present_hooks_get_stats(PresentHookStats* out) {
   out->scaled_count = get(&g_scaled_count);
   out->opaque_count = get(&g_opaque_count);
   g_mutex_lock(&g_frame_mutex);
+  out->pace_ticks = g_installed ? g_pace_ticks : 0;
+  out->pace_active = g_installed && g_pace_ticks > 0 && g_pace_outputs > 0;
+  for (gint i = 0; i < 4; i++) {
+    out->pace_hold[i] = get(&g_pace_hold[i]);
+  }
+  out->pace_gaps = get(&g_pace_gaps);
+  out->pace_hold_max_us = get(&g_pace_hold_max_us);
+  out->pace_shown = get(&g_pace_shown);
+  out->pace_held_back = get(&g_pace_held_back);
+  out->pace_late = get(&g_pace_late);
+  out->pace_skipped = get(&g_pace_skipped);
+  out->pace_ready_early = get(&g_pace_ready_early);
+  out->pace_ready_just = get(&g_pace_ready_just);
+  out->pace_ready_late = get(&g_pace_ready_late);
   out->frame_width = g_frame_w;
   out->frame_height = g_frame_h;
   out->copy_width = g_copy_w;
   out->copy_height = g_copy_h;
   g_mutex_unlock(&g_frame_mutex);
+}
+
+gboolean present_hooks_pacing(void) {
+  return g_installed && g_pace_ticks > 0;
+}
+
+void present_hooks_pace_output(gboolean added) {
+  g_mutex_lock(&g_frame_mutex);
+  g_pace_outputs = MAX(g_pace_outputs + (added ? 1 : -1), 0);
+  if (added) {
+    gint64* all[] = {&g_pace_hold[0],     &g_pace_hold[1],    &g_pace_hold[2],
+                     &g_pace_hold[3],     &g_pace_gaps,       &g_pace_hold_max_us,
+                     &g_pace_shown,       &g_pace_held_back,  &g_pace_late,
+                     &g_pace_skipped,     &g_pace_ready_early,
+                     &g_pace_ready_just,  &g_pace_ready_late};
+    for (gint64* slot : all) {
+      __atomic_store_n(slot, 0, __ATOMIC_RELAXED);
+    }
+    g_shown_serial = 0;
+    g_shown_frame_time = 0;
+  }
+  g_mutex_unlock(&g_frame_mutex);
+}
+
+gint64 present_hooks_tick_seq(void) {
+  return get(&g_tick_seq);
+}
+
+void present_hooks_note_video(gint64 serial, gint64 publish_tick) {
+  g_mutex_lock(&g_frame_mutex);
+  g_note_serial = serial;
+  g_note_pub_tick = publish_tick;
+  g_mutex_unlock(&g_frame_mutex);
+}
+
+gboolean present_hooks_tick(gint64 frame_time, gint64 refresh_us) {
+  gboolean redraw = FALSE;
+  g_mutex_lock(&g_frame_mutex);
+  if (frame_time != g_tick_frame_time) {
+    // (Every output has a tick callback; count the tick once.)
+    add(&g_tick_seq, 1);
+  }
+  g_tick_wall_us = g_get_monotonic_time();
+  g_tick_frame_time = frame_time;
+  if (refresh_us > 0) {
+    g_tick_refresh_us = refresh_us;
+  }
+  if (g_installed && g_pace_ticks > 0 && g_last_in_slot) {
+    for (gint i = 0; i < PACE_SLOTS; i++) {
+      if (g_slot[i].valid && g_slot[i].seq > g_shown_seq &&
+          g_slot[i].due_tick <= g_tick_seq) {
+        redraw = TRUE;
+      }
+    }
+  }
+  g_mutex_unlock(&g_frame_mutex);
+  return redraw;
 }

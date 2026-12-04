@@ -1,6 +1,7 @@
 // W@tch: mpv's own render thread. See render_thread.h.
 
 #include "include/media_kit_video/render_thread.h"
+#include "include/media_kit_video/present_hooks.h"
 #include "include/media_kit_video/video_output.h"
 
 #include <epoxy/egl.h>
@@ -30,6 +31,7 @@ struct _RenderThread {
   gint held;              /* texture last given to Flutter, -1 = none */
   gint64 serial;          /* counts published NEW video frames */
   gint64 publish_us;      /* when the frame |serial| was published */
+  gint64 publish_tick;    /* ... and the display tick (present hooks) */
   /* Render thread only (mpv's context). */
   guint32 fbo[RT_BUFFERS];
   guint32 texture[RT_BUFFERS];
@@ -287,6 +289,7 @@ static gpointer rt_main(gpointer data) {
       if (new_frame) {
         self->serial++;
         self->publish_us = g_get_monotonic_time();
+        self->publish_tick = present_hooks_tick_seq();
       }
     }
     quit = self->quit;
@@ -348,10 +351,12 @@ RenderThread* render_thread_new(VideoOutput* output) {
     g_free(self);
     return NULL;
   }
+  present_hooks_pace_output(TRUE);
   return self;
 }
 
 void render_thread_free(RenderThread* self) {
+  present_hooks_pace_output(FALSE);
   g_mutex_lock(&self->mutex);
   self->quit = TRUE;
   g_cond_broadcast(&self->cond);
@@ -418,9 +423,14 @@ gboolean render_thread_populate(RenderThread* self,
     }
   }
   gint index = self->fl_index;
+  gint64 note_serial = self->fl_serial;
+  gint64 note_tick = self->publish_tick;
   g_mutex_unlock(&self->mutex);
   if (index < 0) {
     return FALSE;
+  }
+  if (note_serial != 0) {
+    present_hooks_note_video(note_serial, note_tick);
   }
   if (new_stamp != 0) {
     video_output_note_new_frame_at(self->output, new_stamp);

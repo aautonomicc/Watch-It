@@ -351,6 +351,10 @@ class NativeRenderSnapshot {
             ? '${count('present_downscale')}'
             : '1 (default)',
         'Present: opaque': flag('present_opaque') ? '1 (default)' : '0',
+        if (raw.containsKey('pace_ticks'))
+          'Present: hold-ticks': count('pace_ticks') == 2
+              ? '2 (default)'
+              : '${count('pace_ticks')}',
       },
     };
   }
@@ -522,7 +526,34 @@ List<PlaybackStatsRow> frameHoldRows(NativeRenderSnapshot? cur) {
             ' / ${(cur.count('lat_us_max') / 1000).toStringAsFixed(1)} max ms'
             ' · over 4 refreshes ${cur.count('lat_over4')}',
       ),
+    ...paceRows(cur),
     ...renderThreadRows(cur),
+  ];
+}
+
+/// The `Pace` row: frame pacing in the X11 present path. Each video frame
+/// is shown a fixed number of display refreshes (`hold ticks`) after mpv
+/// published it. `shown` counts video frames put on screen; `early` and
+/// `just in time` say whether Flutter had the frame drawn one paint before
+/// it was due or only for the due paint; `late` frames were drawn after
+/// their paint had passed (a higher `WATCHIT_PRESENT_HOLD_TICKS` gives
+/// more room); `skipped` video frames never reached the screen;
+/// `repeat paints` are paints that showed the previous frame again because
+/// the new one was not due yet. Empty when pacing is off.
+List<PlaybackStatsRow> paceRows(NativeRenderSnapshot? cur) {
+  if (cur == null || cur.raw['pace_active'] != true) return const [];
+  return [
+    (
+      label: 'Pace',
+      value: 'hold ticks ${cur.count('pace_ticks')}'
+          ' · shown ${cur.count('pace_shown')}'
+          ' · early ${cur.count('pace_ready_early')}'
+          ' · just in time ${cur.count('pace_ready_just')}'
+          ' · late ${cur.count('pace_ready_late')}'
+          ' (shown late ${cur.count('pace_late')})'
+          ' · skipped ${cur.count('pace_skipped')}'
+          ' · repeat paints ${cur.count('pace_held_back')}',
+    ),
   ];
 }
 
@@ -564,7 +595,9 @@ List<PlaybackStatsRow> framePaintRows(
 ) {
   if (cur == null ||
       !cur.raw.containsKey('frame_end_count') ||
-      !cur.flag('present_hooks')) {
+      !cur.flag('present_hooks') ||
+      // With pacing a frame can be painted twice; the Pace row covers it.
+      cur.raw['pace_active'] == true) {
     return const [];
   }
   String part(NativeRenderSnapshot s) {

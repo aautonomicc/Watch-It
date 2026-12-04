@@ -697,4 +697,37 @@ void main() {
     expect(find.text('tap to copy for a report'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  test('Pace row and the Frames row under frame pacing', () {
+    final at = DateTime(2026, 12, 4);
+    final snap = NativeRenderSnapshot({
+      'present_hooks': true,
+      'frame_end_count': 100,
+      'frame_upload_count': 130,
+      'hold_1': 1,
+      'hold_2': 97,
+      'hold_3': 1,
+      'hold_4plus': 0,
+      'pace_active': true,
+      'pace_ticks': 2,
+      'pace_shown': 100,
+      'pace_ready_early': 30,
+      'pace_ready_just': 68,
+      'pace_ready_late': 2,
+      'pace_late': 2,
+      'pace_skipped': 0,
+      'pace_held_back': 30,
+    }, at);
+    final rows = frameHoldRows(snap);
+    final pace = rows.firstWhere((r) => r.label == 'Pace').value;
+    expect(pace, contains('hold ticks 2'));
+    expect(pace, contains('shown 100'));
+    expect(pace, contains('early 30'));
+    expect(pace, contains('just in time 68'));
+    expect(pace, contains('late 2 (shown late 2)'));
+    expect(pace, contains('repeat paints 30'));
+    expect(framePaintRows(snap, null), isEmpty);
+    expect(snap.environment()['Present: hold-ticks'], '2 (default)');
+    expect(paceRows(NativeRenderSnapshot({'pace_active': false}, at)), isEmpty);
+  });
 }

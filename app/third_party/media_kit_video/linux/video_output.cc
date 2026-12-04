@@ -256,6 +256,10 @@ static void video_output_after_paint_cb(GdkFrameClock* clock, gpointer data) {
   if (us > refresh) {
     stat_add(&self->stat_hold_slow_paint, 1);
   }
+  if (self->render_thread != NULL && present_hooks_pacing()) {
+    // The present hooks count holds themselves, from what they uploaded.
+    return;
+  }
   // The frame clock's frame time is aligned to the display's refresh, so
   // the difference between two of them is a whole number of refreshes.
   gint64 frame_time = gdk_frame_clock_get_frame_time(clock);
@@ -324,6 +328,10 @@ static gboolean video_output_tick_cb(GtkWidget* widget,
                                    &refresh, NULL);
   if (refresh > 0) {
     __atomic_store_n(&self->stat_gdk_refresh_us, refresh, __ATOMIC_RELAXED);
+  }
+  // Frame pacing: a Flutter frame held for this tick needs a paint now.
+  if (present_hooks_tick(gdk_frame_clock_get_frame_time(clock), refresh)) {
+    gtk_widget_queue_draw(widget);
   }
   if (self->render_thread != NULL) {
     render_thread_tick(self->render_thread, refresh);
@@ -425,6 +433,22 @@ void video_output_get_render_stats(VideoOutput* self,
     present_hooks_get_stats(&ph);
     out->frame_end_count = ph.readback_count - self->frame_end_base;
     out->frame_upload_count = ph.upload_count - self->frame_upload_base;
+    out->pace_ticks = ph.pace_ticks;
+    out->pace_active = ph.pace_active && self->render_thread != NULL;
+    out->pace_shown = ph.pace_shown;
+    out->pace_held_back = ph.pace_held_back;
+    out->pace_late = ph.pace_late;
+    out->pace_skipped = ph.pace_skipped;
+    out->pace_ready_early = ph.pace_ready_early;
+    out->pace_ready_just = ph.pace_ready_just;
+    out->pace_ready_late = ph.pace_ready_late;
+    if (out->pace_active) {
+      for (int i = 0; i < 4; i++) {
+        out->hold[i] = ph.pace_hold[i];
+      }
+      out->hold_gaps = ph.pace_gaps;
+      out->hold_max_us = ph.pace_hold_max_us;
+    }
   }
   GdkDisplay* display = gdk_display_get_default();
   GdkScreen* screen = gdk_screen_get_default();

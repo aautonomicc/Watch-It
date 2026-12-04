@@ -160,6 +160,17 @@ typedef struct _VideoOutputRenderStats {
    * one before GTK painted them. */
   gint64 frame_end_count;
   gint64 frame_upload_count;
+  /* Frame pacing (present_hooks.h). With it active the hold figures above
+   * come from the present hooks. */
+  gint pace_ticks;
+  gboolean pace_active;
+  gint64 pace_shown;
+  gint64 pace_held_back;
+  gint64 pace_late;
+  gint64 pace_skipped;
+  gint64 pace_ready_early;
+  gint64 pace_ready_just;
+  gint64 pace_ready_late;
   gboolean composited;
   gint scale_factor;
   const gchar* backend;

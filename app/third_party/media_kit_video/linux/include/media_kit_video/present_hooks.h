@@ -24,6 +24,19 @@
 //     which makes GDK skip compositing its own window surface underneath.
 //     ON by default — Flutter's frame is opaque, the picture is identical;
 //     WATCHIT_PRESENT_OPAQUE=0 restores the embedder's RGBA upload.
+//   - FRAME PACING (WATCHIT_PRESENT_HOLD_TICKS=N, default 2, 0 = off): with
+//     mpv's render thread a video frame is published on a display tick,
+//     but Flutter draws it on a 60 Hz timer of its own, so the finished
+//     Flutter frame reached GTK one OR two ticks later depending on how
+//     the two clocks happened to sit — frames stayed up 1, 2 or 3
+//     refreshes. With pacing, readbacks go into three slots of this
+//     file's own and the upload shows a Flutter frame no earlier than N
+//     ticks after its video frame was published; a paint that comes
+//     sooner shows the previous slot again and the tick callback asks for
+//     the paint that is due. Every frame is then shown on the same tick
+//     relative to its publish, whatever the phase of Flutter's timer.
+//     Costs N refreshes of delay on everything drawn while a video plays,
+//     and three CPU copies of the frame in memory.
 // WATCHIT_PRESENT_HOOKS=0 leaves the embedder untouched.
 
 #ifndef PRESENT_HOOKS_H_
@@ -44,6 +57,18 @@ typedef struct _PresentHookStats {
   gint64 upload_us_total;   /* glTexImage2D of the frame */
   gint64 scaled_count;      /* readbacks that were downscaled */
   gint64 opaque_count;      /* uploads that went up without alpha */
+  gint pace_ticks;          /* WATCHIT_PRESENT_HOLD_TICKS, 0 = off */
+  gboolean pace_active;     /* pacing on and an output publishes on ticks */
+  gint64 pace_hold[4];      /* refreshes the previous video frame stayed up */
+  gint64 pace_gaps;         /* intervals over 1 s */
+  gint64 pace_hold_max_us;
+  gint64 pace_shown;        /* new video frames put on screen */
+  gint64 pace_held_back;    /* paints that repeated a slot, newer waiting */
+  gint64 pace_late;         /* frames first shown after their tick */
+  gint64 pace_skipped;      /* video frames never shown */
+  gint64 pace_ready_early;  /* Flutter frame done 1+ paints before due */
+  gint64 pace_ready_just;   /* ... done for exactly the due paint */
+  gint64 pace_ready_late;   /* ... done after the due paint */
   gint frame_width;         /* last frame as Flutter rendered it */
   gint frame_height;
   gint copy_width;          /* last frame as it crossed the CPU */
@@ -54,6 +79,18 @@ typedef struct _PresentHookStats {
 void present_hooks_install(void);
 
 void present_hooks_get_stats(PresentHookStats* out);
+
+/* Frame pacing. */
+gboolean present_hooks_pacing(void);              /* hooks in, N > 0 */
+void present_hooks_pace_output(gboolean added);   /* an output with a render
+                                                     thread came or went */
+gint64 present_hooks_tick_seq(void);
+/* Raster thread, from the texture populate: the video frame handed to the
+ * Flutter frame being drawn and the tick it was published on. */
+void present_hooks_note_video(gint64 serial, gint64 publish_tick);
+/* GTK thread, once per frame-clock tick, before the render thread hears
+ * of it. TRUE = a waiting frame is due, queue a draw. */
+gboolean present_hooks_tick(gint64 frame_time, gint64 refresh_us);
 
 G_END_DECLS
 
