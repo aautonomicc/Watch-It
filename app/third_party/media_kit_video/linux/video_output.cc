@@ -311,6 +311,45 @@ static void video_output_observe_clock(VideoOutput* self, GdkFrameClock* clock) 
       clock, "after-paint", G_CALLBACK(video_output_after_paint_cb), self);
 }
 
+// Frame pacing: the toplevel window kept from repainting while a finished
+// Flutter frame waits for its tick (GTK thread only). One window for the
+// process; never held for more than a few ticks in a row.
+static GdkWindow* g_held_window = NULL;
+static gint g_held_ticks = 0;
+
+static void video_output_release_window(void) {
+  if (g_held_window != NULL) {
+    if (!gdk_window_is_destroyed(g_held_window)) {
+      gdk_window_thaw_updates(g_held_window);
+    }
+    g_object_unref(g_held_window);
+    g_held_window = NULL;
+  }
+  g_held_ticks = 0;
+}
+
+static void video_output_hold_window(GtkWidget* widget) {
+  if (g_held_window != NULL) {
+    if (++g_held_ticks > 6) {
+      // Should not happen (a frame is due at most 4 ticks after it was
+      // published); never leave the window without paints.
+      video_output_release_window();
+    }
+    return;
+  }
+  GdkWindow* window = gtk_widget_get_window(widget);
+  if (window == NULL) {
+    return;
+  }
+  window = gdk_window_get_toplevel(window);
+  if (window == NULL || gdk_window_is_destroyed(window)) {
+    return;
+  }
+  g_held_window = GDK_WINDOW(g_object_ref(window));
+  g_held_ticks = 1;
+  gdk_window_freeze_updates(window);
+}
+
 // GdkFrameClock tick on the FlView: GTK's own frame cadence. Under a
 // compositor GDK freezes this clock until _NET_WM_FRAME_DRAWN comes back,
 // so a low tick rate here means the compositor is pacing the window.
@@ -330,8 +369,17 @@ static gboolean video_output_tick_cb(GtkWidget* widget,
     __atomic_store_n(&self->stat_gdk_refresh_us, refresh, __ATOMIC_RELAXED);
   }
   // Frame pacing: a Flutter frame held for this tick needs a paint now.
-  if (present_hooks_tick(gdk_frame_clock_get_frame_time(clock), refresh)) {
-    gtk_widget_queue_draw(widget);
+  // While one waits and none is due, the embedder's own queued draw would
+  // only repeat the frame on screen: hold the window's paints until then.
+  gint pace = present_hooks_tick(gdk_frame_clock_get_frame_time(clock),
+                                 refresh);
+  if (pace == PRESENT_TICK_HOLD) {
+    video_output_hold_window(widget);
+  } else {
+    video_output_release_window();
+    if (pace == PRESENT_TICK_DRAW) {
+      gtk_widget_queue_draw(widget);
+    }
   }
   if (self->render_thread != NULL) {
     render_thread_tick(self->render_thread, refresh);
@@ -382,6 +430,7 @@ static void video_output_observe_view(VideoOutput* self, FlView* view) {
 }
 
 static void video_output_unobserve_view(VideoOutput* self) {
+  video_output_release_window();
   if (self->view != NULL && GTK_IS_WIDGET(self->view)) {
     if (self->tick_callback_id != 0) {
       gtk_widget_remove_tick_callback(GTK_WIDGET(self->view),
@@ -442,6 +491,10 @@ void video_output_get_render_stats(VideoOutput* self,
     out->pace_ready_early = ph.pace_ready_early;
     out->pace_ready_just = ph.pace_ready_just;
     out->pace_ready_late = ph.pace_ready_late;
+    out->pace_double_due = ph.pace_double_due;
+    out->pace_overwritten = ph.pace_overwritten;
+    out->pace_held_ticks = ph.pace_held_ticks;
+    out->pace_skip_repeats = ph.pace_skip_repeats;
     if (out->pace_active) {
       for (int i = 0; i < 4; i++) {
         out->hold[i] = ph.pace_hold[i];

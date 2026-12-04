@@ -352,9 +352,12 @@ class NativeRenderSnapshot {
             : '1 (default)',
         'Present: opaque': flag('present_opaque') ? '1 (default)' : '0',
         if (raw.containsKey('pace_ticks'))
-          'Present: hold-ticks': count('pace_ticks') == 2
-              ? '2 (default)'
+          'Present: hold-ticks': count('pace_ticks') == 3
+              ? '3 (default)'
               : '${count('pace_ticks')}',
+        if (raw.containsKey('pace_skip_repeats'))
+          'Present: skip-repeats':
+              flag('pace_skip_repeats') ? '1 (default)' : '0',
       },
     };
   }
@@ -538,10 +541,20 @@ List<PlaybackStatsRow> frameHoldRows(NativeRenderSnapshot? cur) {
 /// it was due or only for the due paint; `late` frames were drawn after
 /// their paint had passed (a higher `WATCHIT_PRESENT_HOLD_TICKS` gives
 /// more room); `skipped` video frames never reached the screen;
-/// `repeat paints` are paints that showed the previous frame again because
-/// the new one was not due yet. Empty when pacing is off.
+/// of them `two due` were dropped because two frames were due at the same
+/// paint and `overwritten` because their buffer was reused while they
+/// waited; `repeat paints` are paints that showed the previous frame again
+/// because the new one was not due yet, and `held ticks` are refreshes on
+/// which that repeat paint was withheld. Empty when pacing is off.
 List<PlaybackStatsRow> paceRows(NativeRenderSnapshot? cur) {
   if (cur == null || cur.raw['pace_active'] != true) return const [];
+  final causes = cur.raw.containsKey('pace_double_due')
+      ? ' (two due ${cur.count('pace_double_due')}'
+          ' · overwritten ${cur.count('pace_overwritten')})'
+      : '';
+  final held = cur.raw.containsKey('pace_held_ticks')
+      ? ' · held ticks ${cur.count('pace_held_ticks')}'
+      : '';
   return [
     (
       label: 'Pace',
@@ -551,8 +564,8 @@ List<PlaybackStatsRow> paceRows(NativeRenderSnapshot? cur) {
           ' · just in time ${cur.count('pace_ready_just')}'
           ' · late ${cur.count('pace_ready_late')}'
           ' (shown late ${cur.count('pace_late')})'
-          ' · skipped ${cur.count('pace_skipped')}'
-          ' · repeat paints ${cur.count('pace_held_back')}',
+          ' · skipped ${cur.count('pace_skipped')}$causes'
+          ' · repeat paints ${cur.count('pace_held_back')}$held',
     ),
   ];
 }
