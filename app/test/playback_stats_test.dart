@@ -268,7 +268,7 @@ void main() {
           ' · late 1 · unlocked 2';
       expect(displayLockRows(snap).single.value, want);
       expect(frameHoldRows(snap).last, (label: 'Lock', value: want));
-      expect(snap.environment()['Pacing: display-lock'], '1 (default)');
+      expect(snap.environment()['Pacing: display-lock'], '1');
     });
 
     test('zero waits print a zero average', () {

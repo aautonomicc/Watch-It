@@ -618,7 +618,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // The display lock (default on) uses mpv's stock 50 ms lead.
       'Pacing: video-timing-offset': knob(
         'WATCHIT_MPV_TIMING_OFFSET',
-        env['WATCHIT_DISPLAY_LOCK'] == '0' ? '0.025' : '0.05',
+        env['WATCHIT_DISPLAY_LOCK'] == '1' ? '0.05' : '0.025',
       ),
       'Pacing: block-for-target-time':
           knob('WATCHIT_MPV_BLOCK_FOR_TARGET_TIME', '0'),

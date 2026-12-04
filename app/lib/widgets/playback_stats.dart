@@ -334,7 +334,7 @@ class NativeRenderSnapshot {
       'Pacing: update-via-main': flag('update_via_main') ? '1' : '0 (default)',
       'Pacing: sw-render': flag('sw_forced') ? '1' : '0 (default)',
       if (raw.containsKey('display_lock'))
-        'Pacing: display-lock': flag('display_lock') ? '1 (default)' : '0',
+        'Pacing: display-lock': flag('display_lock') ? '1' : '0 (default)',
       if (raw.containsKey('present_hooks')) ...{
         'Present: hooks': flag('present_hooks') ? 'on' : 'off',
         'Present: downscale': count('present_downscale') > 1

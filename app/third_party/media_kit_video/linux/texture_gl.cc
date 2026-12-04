@@ -240,8 +240,6 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
              MPV_RENDER_UPDATE_FRAME) != 0;
         if (!locked_new_frame && !forced) {
           do_render = FALSE;  // nothing new from mpv after all
-        } else if (locked_new_frame) {
-          video_output_lock_before_render(video_output, release_seq);
         }
       }
     }
@@ -311,6 +309,14 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
                                g_get_monotonic_time() - populate_t0);
     if (new_frame) {
       video_output_note_new_frame(video_output);
+    }
+    // W@tch display lock: the frame is in the texture and mpv is free to
+    // prepare the next one; now hold Flutter's frame back so that it ends
+    // at the aim point. (Sleeping BEFORE the render kept mpv waiting for
+    // it: with a two-refresh aim each frame took three refreshes and a
+    // 30 fps video played at 20, 2026-12-04.)
+    if (locked_new_frame) {
+      video_output_lock_before_render(video_output, release_seq);
     }
     }  // do_render
   }

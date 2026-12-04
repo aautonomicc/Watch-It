@@ -162,9 +162,9 @@ void video_output_note_populate(VideoOutput* self,
 //   2. AIM. What decides the refresh a frame is painted on is the moment
 //      Flutter finishes its frame: GTK paints it on the next tick. Flutter
 //      starts frames on its own timer, so that moment would fall anywhere.
-//      Instead the raster thread, about to render the released frame into
-//      the texture, sleeps so that Flutter's frame will be finished HALF A
-//      REFRESH before a tick: at release time + (n + 1/2) refreshes, minus
+//      Instead the raster thread renders the released frame into the
+//      texture (so mpv can go on to the next one) and then sleeps so that
+//      Flutter's frame will be finished HALF A REFRESH before a tick: at release time + (n + 1/2) refreshes, minus
 //      the measured time Flutter needs from here to the end of its frame
 //      (the present hooks report that end on X11; a fixed 8 ms guess is
 //      used without them). The frame is then painted n + 1 ticks after
@@ -271,6 +271,15 @@ void video_output_lock_before_render(VideoOutput* self, gint64 release_seq) {
     n--;
   }
   n = CLAMP(n, 1, 3);
+  // WATCHIT_DISPLAY_LOCK_TICKS=1..3 fixes n (testing, and a tester's A/B).
+  static gint64 forced_ticks = -1;
+  if (forced_ticks < 0) {
+    const gchar* env = g_getenv("WATCHIT_DISPLAY_LOCK_TICKS");
+    forced_ticks = env ? CLAMP(g_ascii_strtoll(env, NULL, 10), 0, 3) : 0;
+  }
+  if (forced_ticks > 0) {
+    n = forced_ticks;
+  }
   g_lock_ticks = n;
   gint64 aim = stat_get(&self->lock_release_time_us) + n * refresh +
                refresh / 2;
@@ -1006,13 +1015,15 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
   // of ~25 ms lands the frame centred on its target (±8 ms) with zero
   // blocking. The stock 50 ms would show video ~25 ms early.
   //
-  // W@tch (2026-12-04): WATCHIT_DISPLAY_LOCK (default 1, H/W path only)
+  // W@tch (2026-12-04): WATCHIT_DISPLAY_LOCK=1 (default off, H/W path only)
   // times the hand-over by the display's refresh; `0` is the behaviour
   // above. A locked frame reaches the screen two or three refreshes
   // after its release plus up to one waiting for the release, so mpv's
   // stock 50 ms lead fits.
   const gchar* display_lock = g_getenv("WATCHIT_DISPLAY_LOCK");
-  self->display_lock = !(display_lock && g_strcmp0(display_lock, "0") == 0);
+  // OFF unless WATCHIT_DISPLAY_LOCK=1 (2026-12-04): the only run on real
+  // hardware so far (Intel UHD, Cinnamon) played 30 fps video at 20.
+  self->display_lock = display_lock && g_strcmp0(display_lock, "1") == 0;
   const gchar* default_offset = self->display_lock ? "0.05" : "0.025";
   const gchar* timing_offset = g_getenv("WATCHIT_MPV_TIMING_OFFSET");
   mpv_set_option_string(
