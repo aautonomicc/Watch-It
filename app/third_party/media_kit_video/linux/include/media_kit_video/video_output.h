@@ -162,6 +162,23 @@ typedef struct _VideoOutputRenderStats {
   const gchar* egl_version;
   gboolean update_via_main;
   gboolean sw_forced;
+  /* Display lock: frames released to Flutter on a frame-clock tick, frames
+   * held back one tick by the hysteresis rule, frames handed over outside
+   * a tick because no clock was running; the raster thread's sleeps before
+   * rendering (count and time) and the frames that reached it too late to
+   * make their tick; the smoothed time Flutter needs from the texture
+   * render to the end of its frame, and how many ticks after its release
+   * a frame is painted. */
+  gboolean display_lock;
+  gint64 lock_released;
+  gint64 lock_deferred;
+  gint64 lock_unlocked;
+  gint64 lock_waits;
+  gint64 lock_wait_us_total;
+  gint64 lock_wait_us_max;
+  gint64 lock_late;
+  gint64 lock_work_us;
+  gint64 lock_paint_ticks;
 } VideoOutputRenderStats;
 
 void video_output_get_render_stats(VideoOutput* self,
@@ -176,6 +193,24 @@ void video_output_note_populate(VideoOutput* self,
 /* W@tch: called by the texture populate paths when the render they just did
  * took a NEW video frame from mpv (not a redraw of the one on screen). */
 void video_output_note_new_frame(VideoOutput* self);
+
+/**
+ * @brief W@tch display lock (WATCHIT_DISPLAY_LOCK, default on for the H/W
+ * path): new video frames are handed to Flutter on the GTK frame clock's
+ * ticks and painted a fixed number of ticks later, so each frame stays on screen
+ * a whole, steady number of display refreshes. See video_output.cc.
+ *
+ * The texture populate calls video_output_lock_take(): 0 means no frame
+ * was released since the last populate (leave the texture as it is);
+ * otherwise render, after video_output_lock_before_render() with the
+ * returned value when mpv has a new frame.
+ */
+gboolean video_output_get_display_lock(VideoOutput* self);
+gint64 video_output_lock_take(VideoOutput* self);
+void video_output_lock_before_render(VideoOutput* self, gint64 release_seq);
+/* Called by the present hooks when Flutter's frame has been read back:
+ * measures how long Flutter needed since the texture render. Never waits. */
+void video_output_lock_end_of_frame(void);
 
 /**
  * @brief Sets the required video output size. This forces |VideoOutput| to

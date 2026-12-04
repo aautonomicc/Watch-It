@@ -615,8 +615,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'Source': _isLocal ? 'local file' : 'network stream',
       'Software decoding setting': widget.softwareDecode ? 'on' : 'off',
       'Pacing: video-sync': knob('WATCHIT_MPV_VIDEO_SYNC', 'audio'),
-      'Pacing: video-timing-offset':
-          knob('WATCHIT_MPV_TIMING_OFFSET', '0.025'),
+      // The display lock (default on) uses mpv's stock 50 ms lead.
+      'Pacing: video-timing-offset': knob(
+        'WATCHIT_MPV_TIMING_OFFSET',
+        env['WATCHIT_DISPLAY_LOCK'] == '0' ? '0.025' : '0.05',
+      ),
       'Pacing: block-for-target-time':
           knob('WATCHIT_MPV_BLOCK_FOR_TARGET_TIME', '0'),
       // The runner's GDK frame-sync knob (Linux X11): `0` takes the window

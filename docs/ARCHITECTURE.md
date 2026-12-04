@@ -671,7 +671,18 @@ v17 dropped the channel columns and lists. History in
   `video-timing-offset=0.025` so the one-vsync-pickup + one-vsync-scanout
   pipeline lands frames centred on their target (±8 ms on 60 Hz). Display
   sync / interpolation (`video-sync=display-resample`) would need a
-  dedicated render thread reporting swaps at vsync — not built. Field A/B
+  dedicated render thread reporting swaps at vsync — not built. **Display
+  lock** (unreleased, on by default on the texture path,
+  `WATCHIT_DISPLAY_LOCK=0` turns it off; not yet confirmed on real
+  hardware): mpv's new-frame signal is handed to Flutter by the GTK frame
+  clock's tick instead of straight from mpv's thread, UI-only Flutter
+  frames leave the video texture alone, and the raster thread sleeps
+  before rendering a released frame so that Flutter's frame ends half a
+  refresh before a tick — each frame is painted a fixed number of ticks
+  after its release and stays up a whole number of refreshes. mpv still
+  follows the audio clock, so a small rate difference between video and
+  display costs one longer or shorter hold now and then. With the lock
+  `video-timing-offset` defaults to `0.05`. Field A/B
   knobs (environment variables read by the plugin at output creation, no
   rebuild needed): `WATCHIT_MPV_VIDEO_SYNC` (default `audio`),
   `WATCHIT_MPV_TIMING_OFFSET` (seconds, default `0.025`),

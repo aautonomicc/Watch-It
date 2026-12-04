@@ -221,6 +221,31 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
       // Flutter's context is already current, so we're ready to render
     }
     
+    // W@tch display lock: take a video frame only when the frame clock
+    // released one (see video_output.cc). A Flutter frame drawn for the UI
+    // alone leaves the texture as it is.
+    gboolean display_lock = video_output_get_display_lock(video_output);
+    gint64 release_seq =
+        display_lock ? video_output_lock_take(video_output) : -1;
+    gboolean forced = first_frame || resize;
+    gboolean locked_new_frame = FALSE;
+    gboolean do_render = TRUE;
+    if (display_lock) {
+      if (release_seq == 0 && !forced) {
+        do_render = FALSE;
+      } else {
+        locked_new_frame =
+            (mpv_render_context_update(
+                 video_output_get_render_context(video_output)) &
+             MPV_RENDER_UPDATE_FRAME) != 0;
+        if (!locked_new_frame && !forced) {
+          do_render = FALSE;  // nothing new from mpv after all
+        } else if (locked_new_frame) {
+          video_output_lock_before_render(video_output, release_seq);
+        }
+      }
+    }
+    if (do_render) {
     // Save Flutter's current context
     gint64 populate_t0 = g_get_monotonic_time();
     EGLDisplay flutter_display = eglGetCurrentDisplay();
@@ -264,8 +289,10 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     // ask mpv whether this render will take a new video frame, for the
     // frame-hold counters.
     gboolean new_frame =
-        (mpv_render_context_update(render_context) & MPV_RENDER_UPDATE_FRAME) !=
-        0;
+        display_lock
+            ? locked_new_frame
+            : (mpv_render_context_update(render_context) &
+               MPV_RENDER_UPDATE_FRAME) != 0;
     gint64 render_t0 = g_get_monotonic_time();
     mpv_render_context_render(render_context, params);
     gint64 render_t1 = g_get_monotonic_time();
@@ -285,6 +312,7 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     if (new_frame) {
       video_output_note_new_frame(video_output);
     }
+    }  // do_render
   }
   
   *target = GL_TEXTURE_2D;

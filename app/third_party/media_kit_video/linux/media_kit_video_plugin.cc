@@ -254,6 +254,26 @@ static void media_kit_video_plugin_handle_method_call(
                                fl_value_new_bool(st.update_via_main));
       fl_value_set_string_take(result, "sw_forced",
                                fl_value_new_bool(st.sw_forced));
+      fl_value_set_string_take(result, "display_lock",
+                               fl_value_new_bool(st.display_lock));
+      fl_value_set_string_take(result, "lock_released",
+                               fl_value_new_int(st.lock_released));
+      fl_value_set_string_take(result, "lock_deferred",
+                               fl_value_new_int(st.lock_deferred));
+      fl_value_set_string_take(result, "lock_unlocked",
+                               fl_value_new_int(st.lock_unlocked));
+      fl_value_set_string_take(result, "lock_waits",
+                               fl_value_new_int(st.lock_waits));
+      fl_value_set_string_take(result, "lock_wait_us_total",
+                               fl_value_new_int(st.lock_wait_us_total));
+      fl_value_set_string_take(result, "lock_wait_us_max",
+                               fl_value_new_int(st.lock_wait_us_max));
+      fl_value_set_string_take(result, "lock_late",
+                               fl_value_new_int(st.lock_late));
+      fl_value_set_string_take(result, "lock_work_us",
+                               fl_value_new_int(st.lock_work_us));
+      fl_value_set_string_take(result, "lock_paint_ticks",
+                               fl_value_new_int(st.lock_paint_ticks));
     }
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (g_strcmp0(method, "Utils.EnterNativeFullscreen") == 0) {

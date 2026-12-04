@@ -235,6 +235,49 @@ void main() {
     });
   });
 
+  group('displayLockRows', () {
+    final at = DateTime.utc(2026, 12, 4);
+    test('empty when the lock is off or not reported', () {
+      expect(displayLockRows(null), isEmpty);
+      expect(displayLockRows(NativeRenderSnapshot({'hold_1': 1}, at)), isEmpty);
+      expect(
+        displayLockRows(NativeRenderSnapshot({'display_lock': false}, at)),
+        isEmpty,
+      );
+    });
+
+    test('counts and the latch wait; rides below the Hold rows', () {
+      final snap = NativeRenderSnapshot({
+        'display_lock': true,
+        'lock_released': 900,
+        'lock_deferred': 14,
+        'lock_unlocked': 2,
+        'lock_waits': 880,
+        'lock_wait_us_total': 880 * 7400,
+        'lock_wait_us_max': 18900,
+        'lock_late': 1,
+        'lock_work_us': 9600,
+        'lock_paint_ticks': 3,
+        'hold_1': 1,
+        'hold_2': 890,
+        'hold_3': 1,
+        'hold_4plus': 0,
+      }, at);
+      const want = 'released 900 · held back 14 · sleep 7.4 avg / 18.9 max ms'
+          ' · draw 9.6 ms · shown 3 refreshes after release'
+          ' · late 1 · unlocked 2';
+      expect(displayLockRows(snap).single.value, want);
+      expect(frameHoldRows(snap).last, (label: 'Lock', value: want));
+      expect(snap.environment()['Pacing: display-lock'], '1 (default)');
+    });
+
+    test('zero waits print a zero average', () {
+      final rows = displayLockRows(
+          NativeRenderSnapshot({'display_lock': true}, at));
+      expect(rows.single.value, contains('sleep 0.0 avg / 0.0 max ms'));
+    });
+  });
+
   group('renderPipelineRows', () {
     final t0 = DateTime.utc(2026, 11, 8, 17);
     const facts = {
