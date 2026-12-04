@@ -177,6 +177,25 @@ static void media_kit_video_plugin_handle_method_call(
                                fl_value_new_int(st.gtk_draw_us_total));
       fl_value_set_string_take(result, "gtk_post_us_total",
                                fl_value_new_int(st.gtk_post_us_total));
+      fl_value_set_string_take(result, "hold_1", fl_value_new_int(st.hold[0]));
+      fl_value_set_string_take(result, "hold_2", fl_value_new_int(st.hold[1]));
+      fl_value_set_string_take(result, "hold_3", fl_value_new_int(st.hold[2]));
+      fl_value_set_string_take(result, "hold_4plus",
+                               fl_value_new_int(st.hold[3]));
+      fl_value_set_string_take(result, "hold_gaps",
+                               fl_value_new_int(st.hold_gaps));
+      fl_value_set_string_take(result, "hold_max_us",
+                               fl_value_new_int(st.hold_max_us));
+      fl_value_set_string_take(result, "hold_slow_paint",
+                               fl_value_new_int(st.hold_slow_paint));
+      fl_value_set_string_take(result, "lat_count",
+                               fl_value_new_int(st.lat_count));
+      fl_value_set_string_take(result, "lat_us_total",
+                               fl_value_new_int(st.lat_us_total));
+      fl_value_set_string_take(result, "lat_us_max",
+                               fl_value_new_int(st.lat_us_max));
+      fl_value_set_string_take(result, "lat_over4",
+                               fl_value_new_int(st.lat_over4));
       // The embedder's X11 present copies (see present_hooks.h).
       PresentHookStats ph = {};
       present_hooks_get_stats(&ph);

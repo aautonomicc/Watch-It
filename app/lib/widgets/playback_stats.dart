@@ -464,6 +464,52 @@ List<PlaybackStatsRow> renderPipelineRows(
           ' · ${cur.flag('composited') ? 'composited' : 'no compositor'}',
     ),
     if (present != null) (label: 'Present', value: present),
+    ...frameHoldRows(cur),
+  ];
+}
+
+/// The `Hold` and `Wait` rows — totals since playback started,
+/// so a run can be watched with the card closed and read afterwards.
+///
+/// `Hold` counts, for every new video frame put on screen, how many
+/// display refreshes the frame before it stayed up. A 30 fps video on a
+/// 60 Hz display should be all "2×"; 24 fps alternates 2× and 3×. Pairs of
+/// 1× and 3× on a 30 fps video are uneven pacing; `slow paints` says how
+/// many of the video paints took longer than one refresh. `Wait` is
+/// the time from mpv signalling a frame to the end of the paint that
+/// showed it. Empty when the plugin has no such counters or nothing has
+/// been counted yet.
+List<PlaybackStatsRow> frameHoldRows(NativeRenderSnapshot? cur) {
+  if (cur == null || !cur.raw.containsKey('hold_1')) return const [];
+  final h = [
+    cur.count('hold_1'),
+    cur.count('hold_2'),
+    cur.count('hold_3'),
+    cur.count('hold_4plus'),
+  ];
+  final total = h.fold<int>(0, (a, b) => a + b);
+  if (total == 0) return const [];
+  final refreshMs = cur.gdkRefreshMs ?? 16.667;
+  final longest = cur.count('hold_max_us') / 1000;
+  final lat = cur.count('lat_count');
+  return [
+    (
+      label: 'Hold',
+      value: '1× ${h[0]} · 2× ${h[1]} · 3× ${h[2]} · 4×+ ${h[3]}'
+          ' refreshes ($total frames)'
+          ' · longest ${longest.toStringAsFixed(0)} ms'
+          ' (${(longest / refreshMs).round()}×)'
+          ' · slow paints ${cur.count('hold_slow_paint')}'
+          ' · gaps ${cur.count('hold_gaps')}',
+    ),
+    if (lat > 0)
+      (
+        label: 'Wait',
+        value:
+            '${(cur.count('lat_us_total') / lat / 1000).toStringAsFixed(1)} avg'
+            ' / ${(cur.count('lat_us_max') / 1000).toStringAsFixed(1)} max ms'
+            ' · over 4 refreshes ${cur.count('lat_over4')}',
+      ),
   ];
 }
 

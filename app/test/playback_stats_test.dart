@@ -196,6 +196,45 @@ void main() {
     expect(text, isNot(endsWith('\n')));
   });
 
+  group('frameHoldRows', () {
+    final at = DateTime.utc(2026, 12, 4);
+    test('empty without the counters or before any frame is counted', () {
+      expect(frameHoldRows(null), isEmpty);
+      expect(frameHoldRows(NativeRenderSnapshot({'update_count': 1}, at)),
+          isEmpty);
+      expect(
+        frameHoldRows(NativeRenderSnapshot(
+            {'hold_1': 0, 'hold_2': 0, 'hold_3': 0, 'hold_4plus': 0}, at)),
+        isEmpty,
+      );
+    });
+
+    test('totals, the longest hold in refreshes and the frame wait', () {
+      final rows = frameHoldRows(NativeRenderSnapshot({
+        'hold_1': 12,
+        'hold_2': 1760,
+        'hold_3': 11,
+        'hold_4plus': 1,
+        'hold_gaps': 2,
+        'hold_max_us': 83335,
+        'hold_slow_paint': 4,
+        'lat_count': 1784,
+        'lat_us_total': 1784 * 21500,
+        'lat_us_max': 91200,
+        'lat_over4': 3,
+        'gdk_refresh_us': 16667,
+      }, at));
+      final byLabel = {for (final r in rows) r.label: r.value};
+      expect(
+        byLabel['Hold'],
+        '1× 12 · 2× 1760 · 3× 11 · 4×+ 1 refreshes (1784 frames)'
+        ' · longest 83 ms (5×) · slow paints 4 · gaps 2',
+      );
+      expect(byLabel['Wait'],
+          '21.5 avg / 91.2 max ms · over 4 refreshes 3');
+    });
+  });
+
   group('renderPipelineRows', () {
     final t0 = DateTime.utc(2026, 11, 8, 17);
     const facts = {

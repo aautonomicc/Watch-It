@@ -52,6 +52,23 @@ struct _VideoOutput {
   gint64 stat_gtk_draw_us_total;
   gint64 stat_gtk_post_us_total;
   gint64 stat_gdk_refresh_us;
+  /* Frame-hold histogram: for every painted cycle that put a NEW video
+   * frame on screen, how many display refreshes the previous one stayed
+   * up (see video_output.h). */
+  gint64 stat_hold[4];         /* 1, 2, 3, 4-or-more refreshes */
+  gint64 stat_hold_gaps;       /* intervals over 1 s: pause, seek, stall */
+  gint64 stat_hold_max_us;     /* longest counted interval */
+  gint64 stat_hold_slow_paint; /* video paints longer than one refresh */
+  gint64 stat_lat_count;       /* mpv signal -> painted, per video frame */
+  gint64 stat_lat_us_total;
+  gint64 stat_lat_us_max;
+  gint64 stat_lat_over4;       /* ... that took over four refreshes */
+  gint64 last_update_us;       /* mpv thread: stamp of the last signal */
+  gint64 pending_frame_us;     /* raster thread: signal stamp of the new
+                                  frame rendered and not yet painted, 0 =
+                                  none */
+  gint64 last_video_paint_us;  /* GTK thread: frame time of the last paint
+                                  that showed a new video frame */
   gchar* gl_vendor;
   gchar* gl_renderer;
   gchar* gl_version;
@@ -96,6 +113,19 @@ void video_output_note_populate(VideoOutput* self,
   stat_max(&self->stat_populate_us_max, populate_us);
 }
 
+void video_output_note_new_frame(VideoOutput* self) {
+  gint64 stamp = stat_get(&self->last_update_us);
+  if (stamp == 0) {
+    stamp = g_get_monotonic_time();
+  }
+  // Keep the OLDEST unpainted frame's stamp: a second new frame rendered
+  // before the first was painted replaces it on screen, and the wait that
+  // matters is the one since the earlier signal.
+  gint64 expected = 0;
+  __atomic_compare_exchange_n(&self->pending_frame_us, &expected, stamp, FALSE,
+                              __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+}
+
 // GdkFrameClock paint phase on the FlView's clock: "before-paint" opens it,
 // "after-paint" closes it, and everything the GTK thread does to put a frame
 // on screen sits between the two — the FlView draw (the embedder's blit of
@@ -135,6 +165,48 @@ static void video_output_after_paint_cb(GdkFrameClock* clock, gpointer data) {
   stat_add(&self->stat_gtk_paint_count, 1);
   stat_add(&self->stat_gtk_paint_us_total, us);
   stat_max(&self->stat_gtk_paint_us_max, us);
+
+  // Frame holds: did this paint put a new video frame on screen?
+  gint64 signalled =
+      __atomic_exchange_n(&self->pending_frame_us, 0, __ATOMIC_RELAXED);
+  if (signalled == 0) {
+    return;
+  }
+  gint64 refresh = stat_get(&self->stat_gdk_refresh_us);
+  if (refresh <= 0) {
+    refresh = 16667;
+  }
+  gint64 latency = now - signalled;
+  if (latency >= 0 && latency < G_USEC_PER_SEC) {
+    stat_add(&self->stat_lat_count, 1);
+    stat_add(&self->stat_lat_us_total, latency);
+    stat_max(&self->stat_lat_us_max, latency);
+    if (latency > 4 * refresh) {
+      stat_add(&self->stat_lat_over4, 1);
+    }
+  }
+  if (us > refresh) {
+    stat_add(&self->stat_hold_slow_paint, 1);
+  }
+  // The frame clock's frame time is aligned to the display's refresh, so
+  // the difference between two of them is a whole number of refreshes.
+  gint64 frame_time = gdk_frame_clock_get_frame_time(clock);
+  gint64 last = self->last_video_paint_us;
+  self->last_video_paint_us = frame_time;
+  if (last == 0 || frame_time <= last) {
+    return;
+  }
+  gint64 held = frame_time - last;
+  if (held > G_USEC_PER_SEC) {
+    stat_add(&self->stat_hold_gaps, 1);
+    return;
+  }
+  gint64 n = (held + refresh / 2) / refresh;
+  if (n < 1) {
+    n = 1;
+  }
+  stat_add(&self->stat_hold[n > 4 ? 3 : n - 1], 1);
+  stat_max(&self->stat_hold_max_us, held);
 }
 
 static void video_output_unobserve_clock(VideoOutput* self) {
@@ -266,6 +338,16 @@ void video_output_get_render_stats(VideoOutput* self,
   out->gtk_draw_us_total = stat_get(&self->stat_gtk_draw_us_total);
   out->gtk_post_us_total = stat_get(&self->stat_gtk_post_us_total);
   out->gdk_refresh_us = stat_get(&self->stat_gdk_refresh_us);
+  for (int i = 0; i < 4; i++) {
+    out->hold[i] = stat_get(&self->stat_hold[i]);
+  }
+  out->hold_gaps = stat_get(&self->stat_hold_gaps);
+  out->hold_max_us = stat_get(&self->stat_hold_max_us);
+  out->hold_slow_paint = stat_get(&self->stat_hold_slow_paint);
+  out->lat_count = stat_get(&self->stat_lat_count);
+  out->lat_us_total = stat_get(&self->stat_lat_us_total);
+  out->lat_us_max = stat_get(&self->stat_lat_us_max);
+  out->lat_over4 = stat_get(&self->stat_lat_over4);
   GdkDisplay* display = gdk_display_get_default();
   GdkScreen* screen = gdk_screen_get_default();
   out->composited = screen != NULL && gdk_screen_is_composited(screen);
@@ -390,6 +472,19 @@ static void video_output_init(VideoOutput* self) {
   self->stat_gtk_paint_count = 0;
   self->stat_gtk_paint_us_total = 0;
   self->stat_gtk_paint_us_max = 0;
+  for (int i = 0; i < 4; i++) {
+    self->stat_hold[i] = 0;
+  }
+  self->stat_hold_gaps = 0;
+  self->stat_hold_max_us = 0;
+  self->stat_hold_slow_paint = 0;
+  self->stat_lat_count = 0;
+  self->stat_lat_us_total = 0;
+  self->stat_lat_us_max = 0;
+  self->stat_lat_over4 = 0;
+  self->last_update_us = 0;
+  self->pending_frame_us = 0;
+  self->last_video_paint_us = 0;
   self->stat_gtk_pre_us_total = 0;
   self->stat_gtk_draw_us_total = 0;
   self->stat_gtk_post_us_total = 0;
@@ -583,6 +678,8 @@ static gboolean video_output_init_hw(VideoOutput* self) {
                   return;
                 }
                 stat_add(&self->stat_update_count, 1);
+                __atomic_store_n(&self->last_update_us,
+                                 g_get_monotonic_time(), __ATOMIC_RELAXED);
                 if (self->update_via_main) {
                   // A/B knob: the embedder API documents
                   // MarkExternalTextureFrameAvailable as a platform-thread
@@ -760,6 +857,8 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
             self->render_context,
             [](void* data) {
               stat_add(&((VideoOutput*)data)->stat_update_count, 1);
+              __atomic_store_n(&((VideoOutput*)data)->last_update_us,
+                               g_get_monotonic_time(), __ATOMIC_RELAXED);
               gdk_threads_add_idle(
                   [](gpointer data) -> gboolean {
                     VideoOutput* self = (VideoOutput*)data;
@@ -792,6 +891,7 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
                           self->texture_registrar,
                           FL_TEXTURE(self->texture_sw));
                       video_output_note_populate(self, t1 - t0, t1 - t0);
+                      video_output_note_new_frame(self);
                     }
                     g_mutex_unlock(&self->mutex);
                     return FALSE;

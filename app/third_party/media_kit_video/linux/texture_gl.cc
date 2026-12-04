@@ -260,6 +260,12 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
         {MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, &block_for_target_time},
         {MPV_RENDER_PARAM_INVALID, NULL},
     };
+    // W@tch: populate also runs for Flutter frames that only redraw the UI;
+    // ask mpv whether this render will take a new video frame, for the
+    // frame-hold counters.
+    gboolean new_frame =
+        (mpv_render_context_update(render_context) & MPV_RENDER_UPDATE_FRAME) !=
+        0;
     gint64 render_t0 = g_get_monotonic_time();
     mpv_render_context_render(render_context, params);
     gint64 render_t1 = g_get_monotonic_time();
@@ -276,6 +282,9 @@ gboolean texture_gl_populate_texture(FlTextureGL* texture,
     // populate incl. both context switches and the flush).
     video_output_note_populate(video_output, render_t1 - render_t0,
                                g_get_monotonic_time() - populate_t0);
+    if (new_frame) {
+      video_output_note_new_frame(video_output);
+    }
   }
   
   *target = GL_TEXTURE_2D;

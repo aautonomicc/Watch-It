@@ -135,6 +135,23 @@ typedef struct _VideoOutputRenderStats {
   gint64 gtk_draw_us_total;
   gint64 gtk_post_us_total;
   gint64 gdk_refresh_us;
+  /* Frame holds, counted on the GTK thread for every paint that put a NEW
+   * video frame on screen: how many display refreshes the frame before it
+   * stayed up (index 0..3 = 1, 2, 3, 4 or more). A 30 fps video on a 60 Hz
+   * display should read all 2; a mix of 1 and 3 is uneven pacing.
+   * Intervals over one second (pause, seek, stall) go to hold_gaps.
+   * hold_slow_paint counts those paints whose paint phase took longer than
+   * one refresh. lat_* is the time from mpv signalling the frame to the end
+   * of the paint that showed it; lat_over4 counts frames that needed more
+   * than four refreshes. */
+  gint64 hold[4];
+  gint64 hold_gaps;
+  gint64 hold_max_us;
+  gint64 hold_slow_paint;
+  gint64 lat_count;
+  gint64 lat_us_total;
+  gint64 lat_us_max;
+  gint64 lat_over4;
   gboolean composited;
   gint scale_factor;
   const gchar* backend;
@@ -155,6 +172,10 @@ void video_output_get_render_stats(VideoOutput* self,
 void video_output_note_populate(VideoOutput* self,
                                 gint64 render_us,
                                 gint64 populate_us);
+
+/* W@tch: called by the texture populate paths when the render they just did
+ * took a NEW video frame from mpv (not a redraw of the one on screen). */
+void video_output_note_new_frame(VideoOutput* self);
 
 /**
  * @brief Sets the required video output size. This forces |VideoOutput| to
