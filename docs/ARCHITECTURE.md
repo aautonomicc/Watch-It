@@ -672,12 +672,12 @@ v17 dropped the channel columns and lists. History in
   pipeline lands frames centred on their target (±8 ms on 60 Hz). Display
   sync / interpolation (`video-sync=display-resample`) would need a
   dedicated render thread reporting swaps at vsync — not built. **Display
-  lock** (unreleased, on by default on the texture path,
-  `WATCHIT_DISPLAY_LOCK=0` turns it off; not yet confirmed on real
-  hardware): mpv's new-frame signal is handed to Flutter by the GTK frame
+  lock** (unreleased, off by default, `WATCHIT_DISPLAY_LOCK=1` turns it
+  on for the texture path; not confirmed on real hardware — its first
+  version played 30 fps video at 20 on an Intel laptop): mpv's new-frame signal is handed to Flutter by the GTK frame
   clock's tick instead of straight from mpv's thread, UI-only Flutter
-  frames leave the video texture alone, and the raster thread sleeps
-  before rendering a released frame so that Flutter's frame ends half a
+  frames leave the video texture alone, and the raster thread renders a
+  released frame and then sleeps so that Flutter's frame ends half a
   refresh before a tick — each frame is painted a fixed number of ticks
   after its release and stays up a whole number of refreshes. mpv still
   follows the audio clock, so a small rate difference between video and
