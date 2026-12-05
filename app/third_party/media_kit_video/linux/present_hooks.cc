@@ -84,7 +84,7 @@ gint64 g_pace_hold[4], g_pace_gaps, g_pace_hold_max_us;
 gint64 g_pace_shown, g_pace_held_back, g_pace_late, g_pace_skipped;
 gint64 g_pace_ready_early, g_pace_ready_just, g_pace_ready_late;
 gint64 g_pace_double_due, g_pace_overwritten, g_pace_held_ticks;
-gint64 g_pace_deferred, g_pace_not_drawn;
+gint64 g_pace_deferred, g_pace_not_drawn, g_pace_ui_only;
 
 gint64 g_readback_count, g_wait_us, g_copy_us;
 gint64 g_upload_count, g_upload_us;
@@ -384,6 +384,29 @@ void hook_read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format,
   g_note_serial = 0;
   g_note_pub_tick = 0;
   g_last_in_slot = slot != nullptr;
+  // A Flutter frame that redrew only the UI (the video texture was not
+  // asked for) still shows the picture of the Flutter frame before it.
+  // Give it that frame's identity and due tick: with due tick 0 it went up
+  // at once, ahead of the video frames still waiting, which were then
+  // never shown.
+  gboolean ui_only = FALSE;
+  gint64 carried_due = 0;
+  if (slot != nullptr && serial == 0) {
+    PaceSlot* prev = nullptr;
+    for (gint i = 0; i < PACE_SLOTS; i++) {
+      PaceSlot* c = &g_slot[i];
+      if (c->valid && c != slot && (prev == nullptr || c->seq > prev->seq)) {
+        prev = c;
+      }
+    }
+    if (prev != nullptr && prev->serial != 0 && prev->fw == w &&
+        prev->fh == h) {
+      serial = prev->serial;
+      carried_due = prev->due_tick;
+      ui_only = TRUE;
+      add(&g_pace_ui_only, 1);
+    }
+  }
   if (slot != nullptr) {
     slot->valid = TRUE;
     slot->fw = w;
@@ -392,23 +415,24 @@ void hook_read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format,
     slot->ch = ch;
     slot->seq = ++g_slot_seq;
     slot->serial = serial;
-    slot->due_tick = serial != 0 ? pub_tick + g_pace_ticks : 0;
+    slot->due_tick =
+        ui_only ? carried_due : serial != 0 ? pub_tick + g_pace_ticks : 0;
     if (g_trace) {
       g_printerr("pace end   t=%" G_GINT64_FORMAT " seq=%" G_GINT64_FORMAT
                  " video=%" G_GINT64_FORMAT " pub=%" G_GINT64_FORMAT
                  " due=%" G_GINT64_FORMAT " tick=%" G_GINT64_FORMAT
-                 " +%" G_GINT64_FORMAT "us\n",
+                 " +%" G_GINT64_FORMAT "us%s\n",
                  t2 / 1000, slot->seq, serial, pub_tick, slot->due_tick,
-                 g_tick_seq, t2 - g_tick_wall_us);
+                 g_tick_seq, t2 - g_tick_wall_us, ui_only ? " (ui only)" : "");
     }
-    if (serial != 0) {
+    if (serial != 0 && !ui_only) {
       // Video frames no Flutter frame ever carried.
       if (g_read_serial != 0 && serial > g_read_serial + 1) {
         add(&g_pace_not_drawn, serial - g_read_serial - 1);
       }
       g_read_serial = MAX(g_read_serial, serial);
     }
-    if (serial != 0 && serial != g_shown_serial) {
+    if (serial != 0 && !ui_only && serial != g_shown_serial) {
       // How much room the frame had: the next paint is tick + 1.
       gint64 margin = slot->due_tick - (g_tick_seq + 1);
       add(margin > 0 ? &g_pace_ready_early
@@ -666,6 +690,7 @@ void present_hooks_get_stats(PresentHookStats* out) {
   out->pace_skip_repeats = g_skip_repeats;
   out->pace_deferred = get(&g_pace_deferred);
   out->pace_not_drawn = get(&g_pace_not_drawn);
+  out->pace_ui_only = get(&g_pace_ui_only);
   out->pace_older_first = g_older_first;
   out->frame_width = g_frame_w;
   out->frame_height = g_frame_h;
@@ -689,7 +714,7 @@ void present_hooks_pace_output(gboolean added) {
                      &g_pace_ready_just,  &g_pace_ready_late,
                      &g_pace_double_due,  &g_pace_overwritten,
                      &g_pace_held_ticks,  &g_pace_deferred,
-                     &g_pace_not_drawn};
+                     &g_pace_not_drawn,   &g_pace_ui_only};
     for (gint64* slot : all) {
       __atomic_store_n(slot, 0, __ATOMIC_RELAXED);
     }

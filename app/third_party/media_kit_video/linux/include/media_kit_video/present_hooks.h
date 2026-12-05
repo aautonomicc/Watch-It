@@ -81,6 +81,7 @@ typedef struct _PresentHookStats {
   gboolean pace_skip_repeats;
   gint64 pace_deferred;     /* two due at one paint: older shown first */
   gint64 pace_not_drawn;    /* video frames no Flutter frame carried */
+  gint64 pace_ui_only;      /* Flutter frames that redrew only the UI */
   gboolean pace_older_first;
   gint frame_width;         /* last frame as Flutter rendered it */
   gint frame_height;

@@ -741,11 +741,14 @@ void main() {
       'pace_deferred': 7,
       'pace_not_drawn': 3,
       'pace_older_first': true,
+      'pace_ui_only': 12,
     }, at);
     final pace10 = paceRows(t10).single.value;
     expect(pace10,
         contains('skipped 5 (two due 4 · overwritten 1 · not drawn 3)'));
     expect(pace10, contains('shown one tick late 7'));
+    expect(pace10, contains('UI-only frames 12'));
+    expect(pace, isNot(contains('UI-only frames')));
     expect(t10.environment()['Present: older-first'], '1 (default)');
   });
 }

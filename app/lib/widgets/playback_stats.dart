@@ -550,7 +550,9 @@ List<PlaybackStatsRow> frameHoldRows(NativeRenderSnapshot? cur) {
 /// one tick late` counts paints where two frames were due and the older
 /// went up first, the newer on the next refresh; `repeat paints` are paints that showed the previous frame again
 /// because the new one was not due yet, and `held ticks` are refreshes on
-/// which that repeat paint was withheld. Empty when pacing is off.
+/// which that repeat paint was withheld; `UI-only frames` are Flutter frames
+/// that redrew the controls without the video texture (they wait for the
+/// due tick of the picture they carry). Empty when pacing is off.
 List<PlaybackStatsRow> paceRows(NativeRenderSnapshot? cur) {
   if (cur == null || cur.raw['pace_active'] != true) return const [];
   final causes = cur.raw.containsKey('pace_double_due')
@@ -560,6 +562,9 @@ List<PlaybackStatsRow> paceRows(NativeRenderSnapshot? cur) {
       : '';
   final deferred = cur.raw.containsKey('pace_deferred')
       ? ' · shown one tick late ${cur.count('pace_deferred')}'
+      : '';
+  final uiOnly = cur.raw.containsKey('pace_ui_only')
+      ? ' · UI-only frames ${cur.count('pace_ui_only')}'
       : '';
   final held = cur.raw.containsKey('pace_held_ticks')
       ? ' · held ticks ${cur.count('pace_held_ticks')}'
@@ -573,7 +578,7 @@ List<PlaybackStatsRow> paceRows(NativeRenderSnapshot? cur) {
           ' · just in time ${cur.count('pace_ready_just')}'
           ' · late ${cur.count('pace_ready_late')}'
           ' (shown late ${cur.count('pace_late')})'
-          ' · skipped ${cur.count('pace_skipped')}$causes$deferred'
+          ' · skipped ${cur.count('pace_skipped')}$causes$deferred$uiOnly'
           ' · repeat paints ${cur.count('pace_held_back')}$held',
     ),
   ];

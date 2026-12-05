@@ -497,6 +497,7 @@ void video_output_get_render_stats(VideoOutput* self,
     out->pace_skip_repeats = ph.pace_skip_repeats;
     out->pace_deferred = ph.pace_deferred;
     out->pace_not_drawn = ph.pace_not_drawn;
+    out->pace_ui_only = ph.pace_ui_only;
     out->pace_older_first = ph.pace_older_first;
     if (out->pace_active) {
       for (int i = 0; i < 4; i++) {
