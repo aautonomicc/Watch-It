@@ -367,6 +367,15 @@ class NativeRenderSnapshot {
             2 => '1 (default) · hint set (fullscreen)',
             _ => '1 (default) · not fullscreen',
           },
+        // GDK frame sync on X11: switched off the first time a video is
+        // fullscreen, and off for the rest of the run (GDK cannot switch
+        // it back on).
+        if (raw.containsKey('frame_sync_auto'))
+          'Present: gdk-frame-sync': switch (count('frame_sync_auto')) {
+            0 => 'on (kept on by WATCHIT_GDK_FRAME_SYNC)',
+            2 => 'off',
+            _ => 'on · goes off at the first fullscreen video',
+          },
       },
     };
   }

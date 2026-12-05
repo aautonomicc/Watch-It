@@ -383,7 +383,48 @@ static void video_output_clear_bypass(void) {
   }
 }
 
+// Fullscreen frame sync (X11, test13): the first time an output is on a
+// fullscreen window, take the window out of GDK's _NET_WM_FRAME_DRAWN
+// pacing, so the frame clock no longer waits for the compositor's reply
+// after each paint (the late ticks in the Intel-laptop traces).
+// GDK's setter can only switch it off (gdk_x11_window_set_frame_sync_enabled
+// ignores its argument and clears the flag), so it stays off for that
+// window until the app exits. WATCHIT_GDK_FRAME_SYNC=1 keeps it on,
+// =0 switches it off at start (the runner). GTK thread only.
+static gint g_frame_sync_auto = -1; /* -1 env not read · 0 kept on · 1 armed · 2 off */
+
+static void video_output_sync_frame_sync(GdkWindow* window,
+                                         gboolean fullscreen) {
+  if (g_frame_sync_auto < 0) {
+    const gchar* v = g_getenv("WATCHIT_GDK_FRAME_SYNC");
+    if (v == NULL || *v == 0) {
+      g_frame_sync_auto = 1;
+    } else if (g_strcmp0(v, "0") == 0 || g_ascii_strcasecmp(v, "false") == 0 ||
+               g_ascii_strcasecmp(v, "off") == 0) {
+      g_frame_sync_auto = 2; /* the runner already switched it off */
+    } else {
+      g_frame_sync_auto = 0;
+    }
+  }
+  if (g_frame_sync_auto != 1 || !fullscreen) {
+    return;
+  }
+  gdk_x11_window_set_frame_sync_enabled(window, FALSE);
+  g_frame_sync_auto = 2;
+  g_printerr("watchit: GDK frame sync switched off (fullscreen video)\n");
+}
+
 static void video_output_sync_bypass(GtkWidget* widget) {
+  {
+    GdkWindow* w = gtk_widget_get_window(widget);
+    if (w != NULL) {
+      w = gdk_window_get_toplevel(w);
+    }
+    gboolean fs =
+        w != NULL && !gdk_window_is_destroyed(w) && GDK_IS_X11_WINDOW(w) &&
+        (gdk_window_get_state(w) & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+    video_output_sync_frame_sync(w, fs);
+  }
   if (g_bypass_enabled < 0) {
     const gchar* v = g_getenv("WATCHIT_BYPASS_COMPOSITOR");
     g_bypass_enabled = !(v != NULL && (g_strcmp0(v, "0") == 0 ||
@@ -656,6 +697,7 @@ void video_output_get_render_stats(VideoOutput* self,
     out->pace_older_first = ph.pace_older_first;
     out->bypass_compositor =
         g_bypass_enabled == 0 ? 0 : g_bypass_window != NULL ? 2 : 1;
+    out->frame_sync_auto = g_frame_sync_auto;
     if (out->pace_active) {
       for (int i = 0; i < 4; i++) {
         out->hold[i] = ph.pace_hold[i];

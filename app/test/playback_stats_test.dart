@@ -743,6 +743,7 @@ void main() {
       'pace_older_first': true,
       'pace_ui_only': 12,
       'bypass_compositor': 2,
+      'frame_sync_auto': 2,
     }, at);
     final pace10 = paceRows(t10).single.value;
     expect(pace10,
@@ -755,5 +756,11 @@ void main() {
         '1 (default) · hint set (fullscreen)');
     expect(snap.environment().containsKey('Present: bypass-compositor'),
         isFalse);
+    expect(t10.environment()['Present: gdk-frame-sync'], 'off');
+    expect(
+        NativeRenderSnapshot({...snap.raw, 'frame_sync_auto': 1}, at)
+            .environment()['Present: gdk-frame-sync'],
+        'on · goes off at the first fullscreen video');
+    expect(snap.environment().containsKey('Present: gdk-frame-sync'), isFalse);
   });
 }
