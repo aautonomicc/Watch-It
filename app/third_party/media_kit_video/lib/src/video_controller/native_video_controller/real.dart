@@ -13,6 +13,7 @@ import 'package:synchronized/synchronized.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'package:media_kit_video/src/utils/query_decoders.dart';
+import 'package:media_kit_video/src/video_window.dart';
 import 'package:media_kit_video/src/video_controller/platform_video_controller.dart';
 
 /// {@template native_video_controller}
@@ -152,6 +153,20 @@ class NativeVideoController extends PlatformVideoController {
 
     // Store the [NativeVideoController] in the [_controllers].
     _controllers[handle] = controller;
+
+    // W@tch: with `vo: 'gpu'` on Linux X11 mpv draws into an X11 window of
+    // its own (see video_window.dart). No texture and no render context are
+    // created; the caller sets `wid` and then `vo` itself.
+    if (VideoWindow.supported && configuration.vo == 'gpu') {
+      await controller.setProperties(
+        {
+          'vo': 'null',
+          'hwdec': configuration.hwdec!,
+          'vid': 'auto',
+        },
+      );
+      return controller;
+    }
 
     await controller.setProperties(
       {

@@ -210,6 +210,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _countdown = 0;
   bool _trackMenuOpen = false;
 
+  /// Linux X11: mpv draws the picture into an X11 window of its own (see
+  /// [VideoWindow]) and the frames never pass through Flutter. Decided once
+  /// per player; `WATCHIT_MPV_WINDOW=0` keeps the texture path.
+  bool _ownWindow = false;
+  int? _windowXid;
+  Future<void>? _windowReady;
+
   @override
   void initState() {
     super.initState();
@@ -224,12 +231,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
         bufferSize: widget.bufferSizeMb * 1024 * 1024,
       ),
     );
+    _ownWindow = VideoWindow.supported && !TvSettings.instance.enabled;
     _controller = VideoController(
       _player,
       configuration: VideoControllerConfiguration(
         enableHardwareAcceleration: !widget.softwareDecode,
+        vo: _ownWindow ? 'gpu' : null,
+        hwdec: _ownWindow && widget.softwareDecode ? 'no' : null,
       ),
     );
+    if (_ownWindow) _windowReady = _setUpOwnWindow();
     final platform = _player.platform;
     if (platform is NativePlayer) {
       // Cold chunk fetches can exceed mpv's default 60s network timeout,
@@ -294,6 +305,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           setState(() => _connectingAttempts = null);
         }
       }
+      await _windowReady;
+      if (!mounted) return;
       await _player.open(
         Media(
           widget.url,
@@ -301,6 +314,74 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       );
     }());
+  }
+
+  /// Creates the X11 window and points mpv at it. mpv then decodes, times
+  /// and presents the picture itself (its own GPU output and vsync), as the
+  /// standalone player does.
+  Future<void> _setUpOwnWindow() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await _controller.platform.future;
+      final xid = await VideoWindow.create();
+      if (xid == null) {
+        debugPrint('player: no video window — the picture cannot be shown');
+        return;
+      }
+      _windowXid = xid;
+      if (!mounted) {
+        unawaited(VideoWindow.destroy(xid));
+        return;
+      }
+      final env = Platform.environment;
+      final sync = env['WATCHIT_MPV_VIDEO_SYNC'] ?? '';
+      // mpv's own log, for reports: WATCHIT_MPV_LOG_FILE=/path/mpv.log
+      final logFile = env['WATCHIT_MPV_LOG_FILE'] ?? '';
+      if (logFile.isNotEmpty) {
+        await platform.setProperty('log-file', logFile);
+      }
+      // `wid` must be in place before the output is created.
+      await platform.setProperty('wid', '$xid');
+      await platform.setProperty('input-cursor', 'no');
+      await platform.setProperty('input-vo-keyboard', 'no');
+      await platform.setProperty('cursor-autohide', 'no');
+      await platform.setProperty('force-window', 'no');
+      // Flutter's subtitle text would sit under the window.
+      await platform.setProperty('sub-visibility', 'yes');
+      await platform.setProperty(
+        'video-sync',
+        sync.isEmpty ? 'display-resample' : sync,
+      );
+      // llvmpipe and other software GL: mpv's gpu output refuses them
+      // unless told otherwise, and falls back to the plain X11 output.
+      if (env['WATCHIT_MPV_GPU_SW'] == '1') {
+        await platform.setProperty('gpu-sw', 'yes');
+      }
+      final vo = env['WATCHIT_MPV_VO'] ?? '';
+      await platform.setProperty('vo', vo.isEmpty ? 'gpu,x11' : vo);
+    } catch (e) {
+      debugPrint('player: video window setup failed: $e');
+    }
+  }
+
+  /// Stops mpv's output, then the player, then removes the X11 window (in
+  /// that order: mpv's own window lives inside ours).
+  Future<void> _tearDownPlayer() async {
+    final xid = _windowXid;
+    final platform = _player.platform;
+    try {
+      await _windowReady;
+      if (xid != null && platform is NativePlayer) {
+        await platform.setProperty('vo', 'null');
+      }
+    } catch (_) {}
+    try {
+      await _player.dispose();
+    } finally {
+      final id = _windowXid ?? xid;
+      if (id != null) await VideoWindow.destroy(id);
+    }
   }
 
   /// When a pre-first-frame error hits a network stream, check whether
@@ -437,7 +518,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (!mounted) return;
         final online = await confirmLeaveOfflineMode(
           context,
-          message: 'The next one is not downloaded, so playing it needs '
+          message:
+              'The next one is not downloaded, so playing it needs '
               'the network. Turn offline mode off and play it?',
         );
         if (!online || !mounted || !_completed || _upNext != null) return;
@@ -526,7 +608,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// files, a bare timestamp bubble for streamed ones (where a frame
   /// grab would cost a network prefetch window per hover point).
   Widget _buildSeekPreview(BuildContext context, Duration position) =>
-      SeekPreviewCard(preview: _seekPreview, position: position);
+      VideoWindowHole(
+        child: SeekPreviewCard(preview: _seekPreview, position: position),
+      );
 
   void _seekRelative(Duration delta) {
     var target = _player.state.position + delta;
@@ -602,8 +686,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
     }
     try {
-      _videoOutputHardware =
-          await nativeVideoOutputIsHardware(await _player.handle);
+      _videoOutputHardware = await nativeVideoOutputIsHardware(
+        await _player.handle,
+      );
     } catch (_) {
       _videoOutputHardware = null;
     }
@@ -622,11 +707,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'App': _appVersion ?? 'unknown',
       'OS': '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
       'Flutter renderer': ImpellerSettings.currentRenderer ?? 'default',
-      'Video output': switch (_videoOutputHardware) {
-        true => 'hardware (mpv → GL texture, isolated EGL context)',
-        false => 'software (mpv → pixel buffer upload)',
-        null => 'unknown',
-      },
+      if (_ownWindow)
+        'Video output':
+            'mpv window (X11): mpv presents the picture itself, '
+            'not through Flutter'
+      else
+        'Video output': switch (_videoOutputHardware) {
+          true => 'hardware (mpv → GL texture, isolated EGL context)',
+          false => 'software (mpv → pixel buffer upload)',
+          null => 'unknown',
+        },
       'Display':
           '${refresh > 0 ? '${refresh.toStringAsFixed(0)} Hz' : 'refresh unknown'}'
           ' · window ${size.width.round()}×${size.height.round()}'
@@ -638,24 +728,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // the raw block below is what is really in force.
       'Pacing: video-sync': knob(
         'WATCHIT_MPV_VIDEO_SYNC',
-        Platform.isLinux && env['WATCHIT_RENDER_THREAD'] != '0'
+        Platform.isLinux && (_ownWindow || env['WATCHIT_RENDER_THREAD'] != '0')
             ? 'display-resample'
             : 'audio',
       ),
-      'Pacing: video-timing-offset':
-          knob('WATCHIT_MPV_TIMING_OFFSET', '0.025'),
-      'Pacing: block-for-target-time':
-          knob('WATCHIT_MPV_BLOCK_FOR_TARGET_TIME', '0'),
+      'Pacing: video-timing-offset': knob('WATCHIT_MPV_TIMING_OFFSET', '0.025'),
+      'Pacing: block-for-target-time': knob(
+        'WATCHIT_MPV_BLOCK_FOR_TARGET_TIME',
+        '0',
+      ),
       // The GDK frame-sync knob (Linux X11): `0` takes the window out of
       // the compositor's _NET_WM_FRAME_DRAWN pacing from the start, `1`
       // keeps it in; unset, it goes off at the first fullscreen video.
-      'Pacing: gdk-frame-sync':
-          knob('WATCHIT_GDK_FRAME_SYNC', 'off at fullscreen video'),
+      'Pacing: gdk-frame-sync': knob(
+        'WATCHIT_GDK_FRAME_SYNC',
+        'off at fullscreen video',
+      ),
       // Desktop-session facts for the judder triage: the session type and
       // desktop name the compositor, the GDK_* variables and the NVIDIA /
       // Mesa vblank overrides are the knobs a tester may have set. Only
       // the set ones print (plus the always-useful session pair).
-      'Session': '${env['XDG_SESSION_TYPE'] ?? 'unknown'} · '
+      'Session':
+          '${env['XDG_SESSION_TYPE'] ?? 'unknown'} · '
           '${env['XDG_CURRENT_DESKTOP'] ?? env['DESKTOP_SESSION'] ?? 'unknown desktop'}',
       for (final name in const [
         'GDK_SCALE',
@@ -679,11 +773,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   Widget _statsOverlay(BuildContext context) => PlaybackStatsOverlay(
-        read: _readMpvProperty,
-        readRender: _readRenderInfo,
-        environment: _statsEnvironment(context),
-        frameBudgetMs: _frameBudgetMs(context),
-      );
+    read: _readMpvProperty,
+    readRender: _readRenderInfo,
+    environment: _statsEnvironment(context),
+    frameBudgetMs: _frameBudgetMs(context),
+  );
 
   /// The native output's render counters for the stats card — null when
   /// the platform plugin has none (not Linux, fake backends, disposed).
@@ -712,16 +806,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
   /// is a fixed-height Row, so the card hangs below it through an
   /// OverflowBox instead of overflowing the Row.
   Widget _statsCardInBar(double barHeight) => SizedBox(
-        width: 460,
-        height: barHeight,
-        child: OverflowBox(
-          alignment: Alignment.topLeft,
-          minHeight: 0,
-          maxHeight: double.infinity,
-          maxWidth: 460,
-          child: Builder(builder: _statsOverlay),
-        ),
-      );
+    width: 460,
+    height: barHeight,
+    child: OverflowBox(
+      alignment: Alignment.topLeft,
+      minHeight: 0,
+      maxHeight: double.infinity,
+      maxWidth: 460,
+      child: VideoWindowHole(child: Builder(builder: _statsOverlay)),
+    ),
+  );
 
   /// The desktop controls' top-right stats toggle (beside the frame-capture
   /// button); the same action the `I` key runs.
@@ -796,7 +890,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _completedSub?.cancel();
     _videoParamsSub?.cancel();
     _seekPreview?.dispose();
-    _player.dispose();
+    if (_ownWindow) {
+      unawaited(_tearDownPlayer());
+    } else {
+      _player.dispose();
+    }
     super.dispose();
   }
 
@@ -881,64 +979,66 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final meta = MetadataService.instance.metadataFor(next);
     return Align(
       alignment: Alignment.bottomCenter,
-      child: Container(
-        margin: const EdgeInsets.all(24),
-        padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
-        decoration: BoxDecoration(
-          color: t.ink2.withValues(alpha: 0.95),
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'UP NEXT',
-                    style: TextStyle(
-                      fontSize: 10,
-                      letterSpacing: 1.5,
-                      fontWeight: FontWeight.w700,
-                      color: t.accent,
+      child: VideoWindowHole(
+        child: Container(
+          margin: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
+          decoration: BoxDecoration(
+            color: t.ink2.withValues(alpha: 0.95),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'UP NEXT',
+                      style: TextStyle(
+                        fontSize: 10,
+                        letterSpacing: 1.5,
+                        fontWeight: FontWeight.w700,
+                        color: t.accent,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    playerTitle(meta),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: t.bone,
+                    const SizedBox(height: 4),
+                    Text(
+                      playerTitle(meta),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: t.bone,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Playing in $_countdown s',
-                    style: TextStyle(fontSize: 11.5, color: t.boneDim),
-                  ),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      'Playing in $_countdown s',
+                      style: TextStyle(fontSize: 11.5, color: t.boneDim),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 16),
-            FilledButton(
-              onPressed: _playNext,
-              style: FilledButton.styleFrom(
-                backgroundColor: t.accent,
-                foregroundColor: t.ink,
+              const SizedBox(width: 16),
+              FilledButton(
+                onPressed: _playNext,
+                style: FilledButton.styleFrom(
+                  backgroundColor: t.accent,
+                  foregroundColor: t.ink,
+                ),
+                child: const Text('Play now'),
               ),
-              child: const Text('Play now'),
-            ),
-            IconButton(
-              tooltip: 'Dismiss',
-              onPressed: _dismissUpNext,
-              icon: Icon(Icons.close, color: t.boneDim, size: 20),
-            ),
-          ],
+              IconButton(
+                tooltip: 'Dismiss',
+                onPressed: _dismissUpNext,
+                icon: Icon(Icons.close, color: t.boneDim, size: 20),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1091,9 +1191,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
               // The dim scrims stay full-bleed (their content is centered,
               // overscan-safe); only the bottom-anchored banner insets.
               if (_error != null)
-                _errorOverlay(context)
+                VideoWindowHole(child: _errorOverlay(context))
               else if (_buffering)
-                _bufferingOverlay(context),
+                VideoWindowHole(child: _bufferingOverlay(context)),
               if (_upNext != null)
                 Padding(
                   padding: overlayInset,
@@ -1107,7 +1207,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   padding: overlayInset,
                   child: Align(
                     alignment: Alignment.topLeft,
-                    child: Builder(builder: _statsOverlay),
+                    child: VideoWindowHole(
+                      child: Builder(builder: _statsOverlay),
+                    ),
                   ),
                 ),
             ],
@@ -1436,7 +1538,7 @@ MaterialDesktopVideoControlsThemeData desktopControlsTheme(
   List<Widget> topButtonBar = const [],
   Map<ShortcutActivator, VoidCallback>? keyboardShortcuts,
   Widget Function(BuildContext context, Duration position)?
-      seekBarHoverPreviewBuilder,
+  seekBarHoverPreviewBuilder,
 }) => base.copyWith(
   bufferingIndicatorBuilder: (_) => const SizedBox.shrink(),
   hideMouseOnControlsRemoval: true,

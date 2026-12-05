@@ -531,6 +531,11 @@ class _MaterialDesktopVideoControlsState
 
   @override
   Widget build(BuildContext context) {
+    // W@tch: this area is where mpv's own window goes (Linux X11).
+    return VideoWindowSurface(child: _buildControls(context));
+  }
+
+  Widget _buildControls(BuildContext context) {
     return Theme(
       data: Theme.of(context).copyWith(
         focusColor: const Color(0x00000000),
@@ -744,7 +749,7 @@ class _MaterialDesktopVideoControlsState
                                     mainAxisAlignment: MainAxisAlignment.start,
                                     crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
-                                      Container(
+                                      VideoWindowHole(child: Container(
                                         height: _theme(context).buttonBarHeight,
                                         margin:
                                             _theme(context).topButtonBarMargin,
@@ -757,7 +762,7 @@ class _MaterialDesktopVideoControlsState
                                           children:
                                               _theme(context).topButtonBar,
                                         ),
-                                      ),
+                                      )),
                                       // Only display [primaryButtonBar] if [buffering] is false.
                                       Expanded(
                                         child: AnimatedOpacity(
@@ -779,7 +784,7 @@ class _MaterialDesktopVideoControlsState
                                         ),
                                       ),
                                       if (_theme(context).displaySeekBar)
-                                        Transform.translate(
+                                        VideoWindowHole(child: Transform.translate(
                                           offset: _theme(context)
                                                   .bottomButtonBar
                                                   .isNotEmpty
@@ -804,11 +809,11 @@ class _MaterialDesktopVideoControlsState
                                               );
                                             },
                                           ),
-                                        ),
+                                        )),
                                       if (_theme(context)
                                           .bottomButtonBar
                                           .isNotEmpty)
-                                        Container(
+                                        VideoWindowHole(child: Container(
                                           height:
                                               _theme(context).buttonBarHeight,
                                           margin: _theme(context)
@@ -822,7 +827,7 @@ class _MaterialDesktopVideoControlsState
                                             children:
                                                 _theme(context).bottomButtonBar,
                                           ),
-                                        ),
+                                        )),
                                     ],
                                   ),
                                 ),

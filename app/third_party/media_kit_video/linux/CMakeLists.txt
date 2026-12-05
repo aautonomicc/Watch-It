@@ -22,6 +22,7 @@ if(MEDIA_KIT_LIBS_AVAILABLE)
     "video_output.cc"
     "present_hooks.cc"
     "render_thread.cc"
+    "video_window.cc"
     "utils.cc"
   )
 
@@ -58,6 +59,8 @@ if(MEDIA_KIT_LIBS_AVAILABLE)
     PkgConfig::GTK
     PkgConfig::mpv
     PkgConfig::epoxy
+    X11
+    Xext
   )
 else()
   message(NOTICE "media_kit: WARNING: package:media_kit_libs_*** not found.")

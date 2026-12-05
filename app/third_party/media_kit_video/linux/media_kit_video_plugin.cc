@@ -12,9 +12,12 @@
 
 #include <gtk/gtk.h>
 
+#include <vector>
+
 #include "include/media_kit_video/present_hooks.h"
 #include "include/media_kit_video/utils.h"
 #include "include/media_kit_video/video_output_manager.h"
+#include "include/media_kit_video/video_window.h"
 
 #define MEDIA_KIT_VIDEO_PLUGIN(obj)                                     \
   (G_TYPE_CHECK_INSTANCE_CAST((obj), media_kit_video_plugin_get_type(), \
@@ -316,6 +319,49 @@ static void media_kit_video_plugin_handle_method_call(
                                fl_value_new_bool(st.rt.every_refresh));
     }
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (g_strcmp0(method, "VideoWindow.Supported") == 0) {
+    // W@tch: mpv's own X11 window (see video_window.h).
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(
+        fl_value_new_bool(video_window_supported(self->view))));
+  } else if (g_strcmp0(method, "VideoWindow.Create") == 0) {
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(
+        fl_value_new_int(video_window_create(self->view))));
+  } else if (g_strcmp0(method, "VideoWindow.Update") == 0) {
+    FlValue* arguments = fl_method_call_get_args(method_call);
+    auto get = [&](const gchar* key) -> gint {
+      FlValue* v = fl_value_lookup_string(arguments, key);
+      return v != NULL && fl_value_get_type(v) == FL_VALUE_TYPE_INT
+                 ? (gint)fl_value_get_int(v)
+                 : 0;
+    };
+    FlValue* xid = fl_value_lookup_string(arguments, "xid");
+    FlValue* visible = fl_value_lookup_string(arguments, "visible");
+    FlValue* holes = fl_value_lookup_string(arguments, "holes");
+    std::vector<gint> hole_values;
+    if (holes != NULL && fl_value_get_type(holes) == FL_VALUE_TYPE_LIST) {
+      const size_t n = fl_value_get_length(holes);
+      for (size_t i = 0; i < n; i++) {
+        hole_values.push_back(
+            (gint)fl_value_get_int(fl_value_get_list_value(holes, i)));
+      }
+    }
+    if (xid != NULL && fl_value_get_type(xid) == FL_VALUE_TYPE_INT) {
+      video_window_update(
+          self->view, fl_value_get_int(xid),
+          visible != NULL && fl_value_get_bool(visible), get("x"), get("y"),
+          get("width"), get("height"), hole_values.data(),
+          (gint)(hole_values.size() / 4));
+    }
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_null()));
+  } else if (g_strcmp0(method, "VideoWindow.Destroy") == 0) {
+    FlValue* arguments = fl_method_call_get_args(method_call);
+    FlValue* xid = fl_value_lookup_string(arguments, "xid");
+    if (xid != NULL && fl_value_get_type(xid) == FL_VALUE_TYPE_INT) {
+      video_window_destroy(self->view, fl_value_get_int(xid));
+    }
+    response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_null()));
   } else if (g_strcmp0(method, "Utils.EnterNativeFullscreen") == 0) {
     utils_enter_native_fullscreen(
         gtk_widget_get_toplevel(GTK_WIDGET(self->view)));

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart' show VideoWindow;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'models/media_list.dart';
@@ -86,16 +87,26 @@ Future<void> main() async {
   // Awaited: it must receive the app data dir (ant-core's $HOME on
   // Android) before any other code path can lazily start it without one.
   await EmbeddedClient.start();
+  // Linux X11: can mpv draw the picture into a window of its own?
+  await VideoWindow.init();
   // Re-apply a persisted network pause before the first dial gets far:
   // a user who paused the app expects it to stay quiet across restarts.
   unawaited(NetworkPause.instance.start());
   // Apply the stored Trezor host-passphrase preference to the embedded
   // client (opt-in; device entry is the default). A job could start
   // before the Wallet screen is ever opened, so set it here at launch.
-  unawaited(AppSettings.trezorHostPassphrase().then(
-      (host) => PublishApi().setTrezorPassphraseMode(host: host).catchError((_) {})));
-  unawaited(AppSettings.trezorKeepSession().then(
-      (keep) => PublishApi().setTrezorSessionMode(keep: keep).catchError((_) {})));
+  unawaited(
+    AppSettings.trezorHostPassphrase().then(
+      (host) =>
+          PublishApi().setTrezorPassphraseMode(host: host).catchError((_) {}),
+    ),
+  );
+  unawaited(
+    AppSettings.trezorKeepSession().then(
+      (keep) =>
+          PublishApi().setTrezorSessionMode(keep: keep).catchError((_) {}),
+    ),
+  );
   // Background online/offline tracking for Play gating and the Up-next
   // chain (browsing itself is never gated).
   ConnectivityMonitor.instance.start();
@@ -130,7 +141,8 @@ Future<void> main() async {
   // device is on mobile data (at startup and on every OS transport
   // change) so the Data page can split Wi-Fi vs mobile bytes.
   void reportTransport() => unawaited(
-      EmbeddedClient.reportMobileData(NetworkEvents.instance.onCellular));
+    EmbeddedClient.reportMobileData(NetworkEvents.instance.onCellular),
+  );
   NetworkEvents.instance.addListener(reportTransport);
   reportTransport();
   // Bundled root data maps (the demo movie) seed the embedded client's
@@ -165,7 +177,8 @@ Future<void> main() async {
       // A persisted result restores before the first frame — showing
       // it then would silently drop it (no messenger yet). Defer.
       WidgetsBinding.instance.addPostFrameCallback(
-          (_) => wiMessengerKey.currentState?.showSnackBar(bar));
+        (_) => wiMessengerKey.currentState?.showSnackBar(bar),
+      );
     }
   });
   unawaited(UpdateCheck.instance.maybeCheck());
@@ -199,12 +212,14 @@ Future<void> main() async {
   BackupService.onBackupPublished =
       BackupFollowService.instance.noteBackupPublished;
   BackupFollowService.onAutoBackupFailed = (_) {
-    wiMessengerKey.currentState?.showSnackBar(const SnackBar(
-      duration: Duration(seconds: 10),
-      content: Text(
-        'The automatic backup failed — open Settings → Backup to see why.',
+    wiMessengerKey.currentState?.showSnackBar(
+      const SnackBar(
+        duration: Duration(seconds: 10),
+        content: Text(
+          'The automatic backup failed — open Settings → Backup to see why.',
+        ),
       ),
-    ));
+    );
   };
   BackupFollowService.instance.start();
   // Low-data mode (per device): the x0x agent stays off and the
@@ -252,7 +267,8 @@ SnackBar updateAvailableSnackBar(String tag, String? url) {
   if (TvSettings.instance.enabled) {
     return SnackBar(
       content: Text(
-          'Update available: $tag — install it from Settings → About'),
+        'Update available: $tag — install it from Settings → About',
+      ),
       duration: const Duration(seconds: 8),
     );
   }
@@ -266,11 +282,11 @@ SnackBar updateAvailableSnackBar(String tag, String? url) {
             onPressed: () => startSnackbarSelfUpdate(kind),
           )
         : url == null
-            ? null
-            : SnackBarAction(
-                label: 'View',
-                onPressed: () => launchUrl(Uri.parse(url)),
-              ),
+        ? null
+        : SnackBarAction(
+            label: 'View',
+            onPressed: () => launchUrl(Uri.parse(url)),
+          ),
   );
 }
 
@@ -290,12 +306,20 @@ void startSnackbarSelfUpdate(SelfUpdateKind kind) {
     final messenger = wiMessengerKey.currentState;
     switch (installer.stage) {
       case UpdateInstallStage.awaitingRestart:
-        messenger?.showSnackBar(const SnackBar(
-            content: Text('Update installed — restart W@tch to finish.')));
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text('Update installed — restart W@tch to finish.'),
+          ),
+        );
       case UpdateInstallStage.failed:
-        messenger?.showSnackBar(SnackBar(
-            content: Text('${installer.error ?? 'Update failed.'} '
-                'You can retry from Settings → About.')));
+        messenger?.showSnackBar(
+          SnackBar(
+            content: Text(
+              '${installer.error ?? 'Update failed.'} '
+              'You can retry from Settings → About.',
+            ),
+          ),
+        );
       case UpdateInstallStage.downloading: // unreachable — handled above
       case UpdateInstallStage.idle: // cancelled from Settings
       case UpdateInstallStage.readyToInstall: // system installer is up
@@ -306,9 +330,13 @@ void startSnackbarSelfUpdate(SelfUpdateKind kind) {
 
   installer.addListener(report);
   unawaited(installer.startSelfUpdate(kind));
-  wiMessengerKey.currentState?.showSnackBar(const SnackBar(
-      content:
-          Text('Downloading the update — progress is in Settings → About.')));
+  wiMessengerKey.currentState?.showSnackBar(
+    const SnackBar(
+      content: Text(
+        'Downloading the update — progress is in Settings → About.',
+      ),
+    ),
+  );
 }
 
 /// On resume from background (phone wake), the QUIC sockets are often
@@ -365,7 +393,8 @@ class WatchItApp extends StatelessWidget {
         themeMode: wiThemeMode.value,
         builder: (context, child) => TvAppFrame(child: child!),
         home: const TrezorPromptHost(
-            child: TermsGate(child: ProfileGate(child: HomeScreen()))),
+          child: TermsGate(child: ProfileGate(child: HomeScreen())),
+        ),
       ),
     );
   }
@@ -616,7 +645,8 @@ class _HomeScreenState extends State<HomeScreen> with RouteAware {
         autofocus: !TvSettings.instance.enabled,
         skipTraversal: TvSettings.instance.enabled,
         canRequestFocus: !TvSettings.instance.enabled,
-        child: _scaffold(t, visible)),
+        child: _scaffold(t, visible),
+      ),
     );
   }
 
