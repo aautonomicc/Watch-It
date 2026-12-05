@@ -494,7 +494,11 @@ class _DetailScreenState extends State<DetailScreen> {
     final downloaded = task?.status == DownloadStatus.done;
     final offline = ConnectivityMonitor.instance.offline;
     // Offline, only downloaded titles can play; browsing stays open.
-    final playBlocked = offline && !downloaded;
+    // Still connecting (the app was only just opened) is not offline:
+    // Play stays available and the player waits for the connection.
+    final connecting =
+        ConnectivityMonitor.instance.connecting && !downloaded;
+    final playBlocked = offline && !downloaded && !connecting;
     // Offline the download button still allows the local actions —
     // pausing a queued/running task, removing a finished one — but not
     // the ones that need the network (start, resume, retry).
@@ -749,6 +753,29 @@ class _DetailScreenState extends State<DetailScreen> {
                       ),
                   ],
                 ),
+                if (connecting) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: t.accent,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Connecting to the Autonomi network… Play starts '
+                          'as soon as it is connected.',
+                          style: TextStyle(fontSize: 11.5, color: t.boneDim),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 if (playBlocked) ...[
                   const SizedBox(height: 10),
                   Row(

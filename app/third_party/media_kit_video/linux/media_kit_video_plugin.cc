@@ -226,6 +226,12 @@ static void media_kit_video_plugin_handle_method_call(
                                fl_value_new_int(st.pace_held_ticks));
       fl_value_set_string_take(result, "pace_skip_repeats",
                                fl_value_new_bool(st.pace_skip_repeats));
+      fl_value_set_string_take(result, "pace_deferred",
+                               fl_value_new_int(st.pace_deferred));
+      fl_value_set_string_take(result, "pace_not_drawn",
+                               fl_value_new_int(st.pace_not_drawn));
+      fl_value_set_string_take(result, "pace_older_first",
+                               fl_value_new_bool(st.pace_older_first));
       // The embedder's X11 present copies (see present_hooks.h).
       PresentHookStats ph = {};
       present_hooks_get_stats(&ph);

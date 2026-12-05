@@ -79,6 +79,9 @@ typedef struct _PresentHookStats {
   gint64 pace_overwritten;  /* frames dropped: buffer reused while waiting */
   gint64 pace_held_ticks;   /* ticks the window was kept from repainting */
   gboolean pace_skip_repeats;
+  gint64 pace_deferred;     /* two due at one paint: older shown first */
+  gint64 pace_not_drawn;    /* video frames no Flutter frame carried */
+  gboolean pace_older_first;
   gint frame_width;         /* last frame as Flutter rendered it */
   gint frame_height;
   gint copy_width;          /* last frame as it crossed the CPU */

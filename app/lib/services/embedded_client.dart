@@ -446,3 +446,31 @@ String? streamUrl(String? base, MediaEntry entry) {
   final addr = entry.address.toLowerCase().replaceFirst('0x', '');
   return '$b/xor/$addr';
 }
+
+/// Waits while the embedded client is still `connecting` (the app was
+/// only just opened), so a stream is not opened against a client that
+/// would refuse it with "not connected". Calls [onWaiting] with each
+/// health reading taken while waiting. Returns as soon as the state is
+/// anything else (ready, paused, error, unavailable), when [cancelled]
+/// says so, or after [timeout]; the return value says whether it waited
+/// at all.
+Future<bool> waitWhileConnecting({
+  Future<ClientHealth> Function()? probe,
+  void Function(ClientHealth health)? onWaiting,
+  bool Function()? cancelled,
+  Duration interval = const Duration(seconds: 1),
+  Duration timeout = const Duration(seconds: 90),
+}) async {
+  final read = probe ?? EmbeddedClient.health;
+  var waited = false;
+  var left = timeout;
+  while (true) {
+    final health = await read();
+    if (cancelled?.call() ?? false) return waited;
+    if (health.state != 'connecting' || left <= Duration.zero) return waited;
+    waited = true;
+    onWaiting?.call(health);
+    await Future<void>.delayed(interval);
+    left -= interval;
+  }
+}

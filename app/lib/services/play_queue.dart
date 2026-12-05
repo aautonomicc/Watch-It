@@ -249,6 +249,23 @@ class PlayQueueController extends ChangeNotifier {
     _feedNowPlaying(entry);
     // Lift an idle auto-pause before the stream request hits the core.
     await NetworkPause.instance.noteActivity();
+    if (!source.local) {
+      // App only just opened: wait for the client instead of opening a
+      // stream it would refuse.
+      var told = false;
+      await waitWhileConnecting(
+        cancelled: () => _current?.address != entry.address,
+        onWaiting: (_) {
+          if (!told) {
+            told = true;
+            onMessage?.call(
+                'Connecting to the Autonomi network — playback starts '
+                'once connected.');
+          }
+        },
+      );
+      if (_current?.address != entry.address) return;
+    }
     await player.open(source.url);
   }
 

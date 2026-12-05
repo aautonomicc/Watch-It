@@ -50,6 +50,30 @@ void main() {
       expect(await monitor.refresh(), isFalse);
       expect(notified, 2);
     });
+
+    test('connecting is told apart from offline with no peers', () async {
+      var health = _health('connecting');
+      final monitor = ConnectivityMonitor(probe: () async => health);
+      var notified = 0;
+      monitor.addListener(() => notified++);
+      expect(monitor.connecting, isFalse);
+      await monitor.refresh();
+      expect(monitor.offline, isTrue);
+      expect(monitor.connecting, isTrue);
+      expect(notified, 1);
+
+      // Still offline, but no longer dialling: listeners hear about it.
+      health = _health('ready', peers: 0);
+      await monitor.refresh();
+      expect(monitor.offline, isTrue);
+      expect(monitor.connecting, isFalse);
+      expect(notified, 2);
+
+      health = _health('ready', peers: 4);
+      await monitor.refresh();
+      expect(monitor.offline, isFalse);
+      expect(monitor.connecting, isFalse);
+    });
   });
 
   group('onExternalNetworkEvent', () {

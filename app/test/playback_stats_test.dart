@@ -736,5 +736,16 @@ void main() {
     expect(framePaintRows(snap, null), isEmpty);
     expect(snap.environment()['Present: hold-ticks'], '3 (default)');
     expect(paceRows(NativeRenderSnapshot({'pace_active': false}, at)), isEmpty);
+    final t10 = NativeRenderSnapshot({
+      ...snap.raw,
+      'pace_deferred': 7,
+      'pace_not_drawn': 3,
+      'pace_older_first': true,
+    }, at);
+    final pace10 = paceRows(t10).single.value;
+    expect(pace10,
+        contains('skipped 5 (two due 4 · overwritten 1 · not drawn 3)'));
+    expect(pace10, contains('shown one tick late 7'));
+    expect(t10.environment()['Present: older-first'], '1 (default)');
   });
 }

@@ -175,6 +175,9 @@ typedef struct _VideoOutputRenderStats {
   gint64 pace_overwritten;
   gint64 pace_held_ticks;
   gboolean pace_skip_repeats;
+  gint64 pace_deferred;
+  gint64 pace_not_drawn;
+  gboolean pace_older_first;
   gboolean composited;
   gint scale_factor;
   const gchar* backend;

@@ -138,6 +138,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _countdownTimer;
 
   bool _buffering = true;
+
+  /// Set while the stream waits for the embedded client to finish
+  /// connecting (the app was only just opened); holds the attempt count.
+  int? _connectingAttempts;
   bool _playbackStarted = false;
   String? _error;
 
@@ -278,6 +282,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // An idle auto-pause lifts the moment the user plays something —
       // cleared before mpv's first request can hit the local server.
       await NetworkPause.instance.noteActivity();
+      if (!_isLocal) {
+        await waitWhileConnecting(
+          cancelled: () => !mounted,
+          onWaiting: (h) {
+            if (mounted) setState(() => _connectingAttempts = h.attempts);
+          },
+        );
+        if (!mounted) return;
+        if (_connectingAttempts != null) {
+          setState(() => _connectingAttempts = null);
+        }
+      }
       await _player.open(
         Media(
           widget.url,
@@ -791,6 +807,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         alignment: Alignment.center,
         child: CircularProgressIndicator(color: t.accent),
       );
+    }
+    final attempts = _connectingAttempts;
+    if (attempts != null) {
+      return ConnectingOverlay(attempts: attempts);
     }
     return Container(
       color: Colors.black54,
@@ -1422,3 +1442,39 @@ MaterialDesktopVideoControlsThemeData desktopControlsTheme(
   keyboardShortcuts: keyboardShortcuts,
   seekBarHoverPreviewBuilder: seekBarHoverPreviewBuilder,
 );
+
+/// Shown over the player while the embedded client is still connecting
+/// to the network; playback starts by itself once it is connected.
+class ConnectingOverlay extends StatelessWidget {
+  const ConnectingOverlay({super.key, required this.attempts});
+
+  /// Connect attempts so far (shown from the second one on).
+  final int attempts;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = WiTokens.of(context);
+    return Container(
+      color: Colors.black54,
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircularProgressIndicator(color: t.accent),
+          const SizedBox(height: 16),
+          Text(
+            'Connecting to the Autonomi network…',
+            style: TextStyle(color: t.bone, fontSize: 13),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            attempts > 1
+                ? 'Playback starts once connected · attempt $attempts'
+                : 'Playback starts once connected',
+            style: TextStyle(color: t.boneDim, fontSize: 12),
+          ),
+        ],
+      ),
+    );
+  }
+}

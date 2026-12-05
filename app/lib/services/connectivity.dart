@@ -35,6 +35,12 @@ class ConnectivityMonitor extends ChangeNotifier {
   /// the first health sample lands.
   bool get offline => _offline;
 
+  /// The client is still dialling the network (just started, or
+  /// reconnecting): not usable yet, but expected to be shortly. Screens
+  /// show a "Connecting…" indicator for this instead of "Offline".
+  bool get connecting => _connecting;
+  bool _connecting = false;
+
   static bool isOffline(ClientHealth health) =>
       health.state == 'connecting' ||
       (health.state == 'ready' && health.peers == 0);
@@ -50,7 +56,10 @@ class ConnectivityMonitor extends ChangeNotifier {
     final health = await _probe();
     if (health.state == 'unavailable') return; // no native library; stop
     _apply(health);
-    _timer = Timer(Duration(seconds: _offline ? 4 : 15), _poll);
+    _timer = Timer(
+      Duration(seconds: _connecting ? 2 : (_offline ? 4 : 15)),
+      _poll,
+    );
   }
 
   /// One-shot live probe — refreshes [offline] and returns it. Used where
@@ -72,8 +81,10 @@ class ConnectivityMonitor extends ChangeNotifier {
 
   void _apply(ClientHealth health) {
     final offline = isOffline(health);
-    if (offline == _offline) return;
+    final connecting = health.state == 'connecting';
+    if (offline == _offline && connecting == _connecting) return;
     _offline = offline;
+    _connecting = connecting;
     notifyListeners();
   }
 

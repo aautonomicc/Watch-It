@@ -64,6 +64,10 @@ gboolean g_trace = FALSE;       // WATCHIT_PRESENT_TRACE=1: log every event
 gint g_pace_ticks = 3;          // WATCHIT_PRESENT_HOLD_TICKS, 0 = off
 // WATCHIT_PRESENT_SKIP_REPEATS=0: let GTK repaint while a frame waits.
 gboolean g_skip_repeats = TRUE;
+// WATCHIT_PRESENT_OLDER_FIRST=0: with two video frames due at one paint,
+// show the newer and drop the older (the behaviour before test10).
+gboolean g_older_first = TRUE;
+gint64 g_read_serial = 0;       // newest video frame a readback carried
 gint g_pace_outputs = 0;        // live outputs that publish on ticks
 gboolean g_last_in_slot = FALSE;  // the newest readback went into a slot
 gint64 g_slot_seq = 0;
@@ -80,6 +84,7 @@ gint64 g_pace_hold[4], g_pace_gaps, g_pace_hold_max_us;
 gint64 g_pace_shown, g_pace_held_back, g_pace_late, g_pace_skipped;
 gint64 g_pace_ready_early, g_pace_ready_just, g_pace_ready_late;
 gint64 g_pace_double_due, g_pace_overwritten, g_pace_held_ticks;
+gint64 g_pace_deferred, g_pace_not_drawn;
 
 gint64 g_readback_count, g_wait_us, g_copy_us;
 gint64 g_upload_count, g_upload_us;
@@ -396,6 +401,13 @@ void hook_read_pixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format,
                  t2 / 1000, slot->seq, serial, pub_tick, slot->due_tick,
                  g_tick_seq, t2 - g_tick_wall_us);
     }
+    if (serial != 0) {
+      // Video frames no Flutter frame ever carried.
+      if (g_read_serial != 0 && serial > g_read_serial + 1) {
+        add(&g_pace_not_drawn, serial - g_read_serial - 1);
+      }
+      g_read_serial = MAX(g_read_serial, serial);
+    }
     if (serial != 0 && serial != g_shown_serial) {
       // How much room the frame had: the next paint is tick + 1.
       gint64 margin = slot->due_tick - (g_tick_seq + 1);
@@ -454,6 +466,29 @@ void hook_tex_image_2d(GLenum target, GLint level, GLint internalformat,
       }
       if (pick == nullptr || (shown != nullptr && pick->seq < shown->seq)) {
         pick = shown != nullptr ? shown : oldest;
+      }
+      // Two video frames due at this one paint (the last paint ran long):
+      // show the older now; the newer stays due and goes up on the next
+      // tick. Anything older than those two is dropped as before.
+      if (g_older_first && clock_live && pick != nullptr &&
+          pick->seq > g_shown_seq && pick->serial != 0) {
+        PaceSlot* older = nullptr;
+        for (gint i = 0; i < PACE_SLOTS; i++) {
+          PaceSlot* c = &g_slot[i];
+          if (!c->valid || c->fw != w || c->fh != h || c == pick ||
+              c->due_tick > g_tick_seq || c->seq <= g_shown_seq ||
+              c->seq >= pick->seq || c->serial == 0 ||
+              c->serial <= g_shown_serial || c->serial >= pick->serial) {
+            continue;
+          }
+          if (older == nullptr || c->seq > older->seq) {
+            older = c;
+          }
+        }
+        if (older != nullptr) {
+          pick = older;
+          add(&g_pace_deferred, 1);
+        }
       }
       if (g_trace && pick != nullptr) {
         g_printerr("pace paint t=%" G_GINT64_FORMAT " tick=%" G_GINT64_FORMAT
@@ -582,6 +617,7 @@ void present_hooks_install(void) {
     g_pace_ticks = CLAMP(atoi(hold), 0, 4);
   }
   g_skip_repeats = !env_off("WATCHIT_PRESENT_SKIP_REPEATS");
+  g_older_first = !env_off("WATCHIT_PRESENT_OLDER_FIRST");
 
   g_mutex_lock(&g_resolve_mutex);
   g_orig_read = epoxy_glReadPixels;
@@ -592,8 +628,9 @@ void present_hooks_install(void) {
   g_mutex_unlock(&g_resolve_mutex);
   g_printerr(
       "watchit: present hooks on · downscale %d · opaque %d · hold ticks %d"
-      " · skip repeats %d\n",
-      g_downscale, g_opaque ? 1 : 0, g_pace_ticks, g_skip_repeats ? 1 : 0);
+      " · skip repeats %d · older first %d\n",
+      g_downscale, g_opaque ? 1 : 0, g_pace_ticks, g_skip_repeats ? 1 : 0,
+      g_older_first ? 1 : 0);
   g_once_init_leave(&once, 1);
 }
 
@@ -627,6 +664,9 @@ void present_hooks_get_stats(PresentHookStats* out) {
   out->pace_overwritten = get(&g_pace_overwritten);
   out->pace_held_ticks = get(&g_pace_held_ticks);
   out->pace_skip_repeats = g_skip_repeats;
+  out->pace_deferred = get(&g_pace_deferred);
+  out->pace_not_drawn = get(&g_pace_not_drawn);
+  out->pace_older_first = g_older_first;
   out->frame_width = g_frame_w;
   out->frame_height = g_frame_h;
   out->copy_width = g_copy_w;
@@ -648,12 +688,14 @@ void present_hooks_pace_output(gboolean added) {
                      &g_pace_skipped,     &g_pace_ready_early,
                      &g_pace_ready_just,  &g_pace_ready_late,
                      &g_pace_double_due,  &g_pace_overwritten,
-                     &g_pace_held_ticks};
+                     &g_pace_held_ticks,  &g_pace_deferred,
+                     &g_pace_not_drawn};
     for (gint64* slot : all) {
       __atomic_store_n(slot, 0, __ATOMIC_RELAXED);
     }
     g_shown_serial = 0;
     g_shown_frame_time = 0;
+    g_read_serial = 0;
   }
   g_mutex_unlock(&g_frame_mutex);
 }
