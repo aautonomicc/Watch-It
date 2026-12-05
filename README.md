@@ -623,6 +623,12 @@ Alpha.132 reports a failed automatic backup instead of staying
 silent, asks the same offline-mode question before downloads and the
 next episode, and moves My W@tch to x0x 0.57.0 with a 3 Mbps upload
 cap.
+Alpha.133 is the **smooth video on Linux and Windows** release: on
+Linux (X11) and Windows the player draws the picture into a window of
+its own inside W@tch, which removes a small constant stutter some
+machines showed. Up next counts down 5 seconds, and a title opened
+while the app is still connecting waits for the connection instead of
+reading "Offline".
 
 Docs:
 

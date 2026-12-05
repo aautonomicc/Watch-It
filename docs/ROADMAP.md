@@ -6,9 +6,9 @@ private Upload and My W@tch stay. Channel mentions in the release
 history below are historical; the Channels section itself is collapsed
 to a dated note.
 
-**Status (2026-11-30):** latest release is **v0.1.0-alpha.132**
+**Status (2026-12-05):** latest release is **v0.1.0-alpha.133**
 ([GitHub Releases](https://github.com/aautonomicc/Watch-It/releases);
-alpha.123–.132 are summarised in the README's Status section, and the
+alpha.123–.133 are summarised in the README's Status section, and the
 paragraph below covers the releases up to alpha.122) —
 a release ships **four artifacts**: a signed APK (dual-ABI
 armeabi-v7a + arm64-v8a since alpha.98, so Fire TV Sticks and other
@@ -838,6 +838,7 @@ Implementation notes in [ARCHITECTURE.md](ARCHITECTURE.md) → My W@tch.
 - [x] Seed-phrase backup — PHASE 1 IMPLEMENTED 2026-10-06 (shipped in alpha.110; planned 2026-10-05/06, plan ADOPTED
 - [x] Backup artwork packs + library-first restore (alpha.130): artwork is stored in pack objects (about 100 posters in 3–4 chunks instead of 300) that are never rewritten; a restore or a joining device merges the library as soon as the state document and data maps arrive and fills artwork in afterwards, fetching several packs at once. Old backups stay restorable; the first backup after the update stores all artwork once more; linked devices on older builds get the library but not the artwork from a pack backup.
 - [x] Failed automatic backup is reported (alpha.132): the daily automatic backup used to fail without a word. A failure now shows a snackbar, and the reason stays on the Backup screen — across restarts — until a backup succeeds or it is dismissed.
+- [x] Smooth video on Linux X11 and Windows (alpha.133): mpv draws the picture into a window of its own inside W@tch (a child X window on Linux, a child window on Windows) instead of handing every frame to Flutter as a texture. Confirmed smooth by eye on an Intel laptop under Cinnamon and on a Windows PC. `WATCHIT_MPV_WINDOW=0` goes back to the texture path. The frame-pacing code from the investigation is still in the tree for that path and is due for removal after this release. Not covered: Wayland, Android, macOS.
 - [x] Offline-mode question covers downloads and Up next (alpha.132): starting or resuming a download while offline mode is on asks Go online / Queue for later / Cancel, and when the next episode is not downloaded the player asks before going online instead of stopping silently.
       2026-10-06). Shipped shape: Settings → Backup (admin, beside
       Wallet) with **Back up now** and **Restore from backup**; the
