@@ -156,6 +156,7 @@ class BackupStatus {
     this.pointer,
     this.key,
     this.last,
+    this.lineHead,
     this.lastIsLegacy = false,
     this.locked = false,
     this.hardware = false,
@@ -169,6 +170,8 @@ class BackupStatus {
         last: json['last'] is Map<String, dynamic>
             ? BackupLast.fromJson(json['last'] as Map<String, dynamic>)
             : null,
+        lineHead: (json['line_head'] as String?) ??
+            ((json['last'] as Map<String, dynamic>?)?['head'] as String?),
         lastIsLegacy: json['last_is_legacy'] as bool? ?? false,
         locked: json['locked'] as bool? ?? false,
         hardware: json['hardware'] as bool? ?? false,
@@ -186,6 +189,11 @@ class BackupStatus {
   /// backups. Never the wallet key; it cannot spend anything.
   final String? key;
   final BackupLast? last;
+
+  /// The newest backup head (hex) this device has made or restored. When
+  /// the network's pointer targets a different head, another device with
+  /// the same 12 words has backed up since.
+  final String? lineHead;
 
   /// A previous backup line exists on this install under a DIFFERENT
   /// identity (the sign-to-derive update, or a swapped wallet): the next
@@ -257,6 +265,7 @@ class BackupJob {
   String get label => switch (phase) {
         'deriving' => 'Preparing…',
         'trezor' => 'Confirm on your Trezor…',
+        'checking' => 'Checking for a newer backup…',
         'packing' => 'Packing your library…',
         'allowance' => 'Checking the wallet may pay for storage…',
         'quoting' => 'Getting storage quotes…',
@@ -283,11 +292,23 @@ class BackupRunSummary {
     required this.uploaded,
     required this.backups,
     required this.mapsMissing,
+    this.merged,
   });
   final int objects;
   final int uploaded;
   final int backups;
   final int mapsMissing;
+
+  /// Set when another device had backed up since this one last did: what
+  /// was merged in from that backup before this one was made.
+  final RestoreSummary? merged;
+}
+
+/// A newer backup from another device is on the network and could not be
+/// merged in, so no backup was made. `runBackup(force: true)` backs up
+/// anyway: what only that backup holds is then not in the newest one.
+class BackupMergeException extends BackupException {
+  BackupMergeException(super.message);
 }
 
 /// What a restore merged into this device.
@@ -576,21 +597,63 @@ class BackupService {
 
   /// Build the payload (unless one is handed in), start the backup, and
   /// wait it out. [onProgress] gets every polled job state.
+  ///
+  /// Another device holding the same 12 words may have backed up since
+  /// this one last did. Its backup would drop out of the newest one, so
+  /// it is merged into this device first ([onMerging] fires, the payload
+  /// is then built afresh) and the new backup links back to it. When
+  /// that merge fails a [BackupMergeException] is thrown and nothing is
+  /// backed up; [force] backs up regardless.
   Future<BackupRunSummary> runBackup(
       {Map<String, dynamic>? payload,
-      void Function(BackupJob job)? onProgress}) async {
-    payload ??= await buildPayload();
+      void Function(BackupJob job)? onProgress,
+      void Function()? onMerging,
+      bool force = false}) async {
+    RestoreSummary? merged;
+    if (!force) {
+      final status = await _api.status();
+      final ptr = status.pointer;
+      if (ptr != null) {
+        final BackupPeek seen;
+        try {
+          seen = await _api.peek(ptr);
+        } catch (e) {
+          throw BackupException(
+              'Could not check for a newer backup, so nothing was backed '
+              'up: $e');
+        }
+        final head = seen.head?.toLowerCase();
+        if (seen.found &&
+            head != null &&
+            head != status.lineHead?.toLowerCase()) {
+          onMerging?.call();
+          try {
+            merged = await restore(onProgress: onProgress);
+          } catch (e) {
+            throw BackupMergeException(
+                'Another device has backed up since this one last did, '
+                'and that backup could not be merged in: $e');
+          }
+          // The merge changed this device's state.
+          payload = null;
+        }
+      }
+    }
+    final body = {
+      ...(payload ?? await buildPayload()),
+      if (force) 'force': true,
+    };
     // Armed for the whole run: a hardware wallet asks for taps mid-run
     // (the identity derive, then each payment) — the attention beacon
     // turns each one into an on-screen explanation + chime. Costs
     // nothing for software wallets (the beacon stays quiet).
     final job = await TrezorAttentionService.instance.during(() async {
-      await _api.run(payload!);
+      await _api.run(body);
       return _awaitJob('backup', onProgress);
     });
     final result = job.result ?? const {};
     try {
-      onBackupPublished?.call(payloadFingerprint(payload));
+      onBackupPublished?.call(payloadFingerprint(body));
     } catch (e) {
       debugPrint('backup: fingerprint hook failed: $e');
     }
@@ -599,6 +662,7 @@ class BackupService {
       uploaded: result['uploaded'] as int? ?? 0,
       backups: result['backups'] as int? ?? 0,
       mapsMissing: result['maps_missing'] as int? ?? 0,
+      merged: merged,
     );
   }
 

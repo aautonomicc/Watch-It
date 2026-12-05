@@ -455,9 +455,25 @@ struct BackupState {
     /// Artwork content hash → where an already-stored pack holds it.
     art: BTreeMap<String, ArtLoc>,
     last: Option<serde_json::Value>,
+    /// The newest head of this backup line that this device has made OR
+    /// restored, with that head's backup count. A backup whose pointer
+    /// targets any other head was made by another device since.
+    line: Option<(String, u64)>,
 }
 
 impl BackupState {
+    /// The head this device last made or restored. A state written before
+    /// `line` existed only knows its own last backup.
+    fn known_line(&self) -> Option<(String, u64)> {
+        self.line.clone().or_else(|| {
+            let last = self.last.as_ref()?;
+            Some((
+                last.get("head")?.as_str()?.to_string(),
+                last.get("backups").and_then(|b| b.as_u64()).unwrap_or(0),
+            ))
+        })
+    }
+
     fn load(path: &PathBuf) -> Self {
         let Ok(text) = std::fs::read_to_string(path) else {
             return Self::default();
@@ -493,6 +509,12 @@ impl BackupState {
             objects,
             art,
             last: v.get("last").cloned().filter(|l| !l.is_null()),
+            line: v.get("line").and_then(|l| {
+                Some((
+                    l.get("head")?.as_str()?.to_string(),
+                    l.get("backups").and_then(|b| b.as_u64()).unwrap_or(0),
+                ))
+            }),
         }
     }
 
@@ -514,6 +536,10 @@ impl BackupState {
             "objects": objects,
             "art": art,
             "last": self.last,
+            "line": self
+                .line
+                .as_ref()
+                .map(|(head, backups)| serde_json::json!({"head": head, "backups": backups})),
         });
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -660,6 +686,17 @@ impl BackupManager {
         }
     }
 
+    /// The head (hex) this device last made or restored on THIS identity's
+    /// line — what the app compares the network's pointer against before a
+    /// backup, to see whether another device has backed up since.
+    pub fn line_head(&self, identity_fp: Option<&str>) -> Option<String> {
+        let state = self.state();
+        match (identity_fp, state.identity.as_deref()) {
+            (Some(fp), Some(id)) if fp == id => state.known_line().map(|(h, _)| h),
+            _ => None,
+        }
+    }
+
     fn begin(
         &self,
         kind: &'static str,
@@ -713,6 +750,40 @@ pub(crate) fn stage_blob(
         chunks.insert(ant_core::data::compute_address(&chunk.content), chunk.content);
     }
     Ok(map)
+}
+
+/// Refusal when the network's newest backup is one this device has never
+/// seen. The app merges that backup in and tries again; `"force": true`
+/// in the payload backs up regardless (the chain still links it).
+pub const NEWER_BACKUP: &str = "another device has backed up with these 12 \
+words since this device last did — that backup has to be merged in first \
+(Restore from backup), or it would drop out of the newest backup";
+
+/// Where a new backup sits in the line: the head it links back to and
+/// its number. `known` is the head this device last made or restored
+/// (with its count), `network` the head the pointer targets now (`None`
+/// when the pointer does not exist yet), `network_count` that head's own
+/// count when it could be read.
+pub(crate) fn line_step(
+    known: Option<&(String, u64)>,
+    network: Option<&str>,
+    network_count: Option<u64>,
+    force: bool,
+) -> Result<(Option<String>, u64), String> {
+    let known_count = known.map(|(_, n)| *n).unwrap_or(0);
+    match network {
+        // Nothing on the network (a first backup; or the lookup found
+        // nothing): link what this device knows, as before.
+        None => Ok((known.map(|(h, _)| h.clone()), known_count + 1)),
+        Some(net) if known.is_some_and(|(h, _)| h.eq_ignore_ascii_case(net)) => {
+            Ok((Some(net.to_string()), known_count + 1))
+        }
+        Some(net) if force => Ok((
+            Some(net.to_string()),
+            network_count.unwrap_or(0).max(known_count) + 1,
+        )),
+        Some(_) => Err(NEWER_BACKUP.into()),
+    }
 }
 
 /// What a stored object is to the manifest.
@@ -962,6 +1033,37 @@ async fn drive_backup(
     let mut state = engine
         .backups
         .state_for(&identity_fingerprint(&keys.enc));
+    // The line as the NETWORK has it: another device holding the same 12
+    // words may have backed up since this one last did. Its backup must
+    // be merged in before this one replaces it as the newest (the app
+    // does that and comes back), and the new head links to it either way.
+    set_phase(job, "checking");
+    let force = input.get("force").and_then(|f| f.as_bool()).unwrap_or(false);
+    let network_head = client
+        .pointer_get(&keys.pointer)
+        .await
+        .map_err(|e| format!("checking for a newer backup failed: {e}"))?
+        .map(|p| p.target().address);
+    let known = state.known_line();
+    let foreign = network_head
+        .filter(|net| !known.as_ref().is_some_and(|(h, _)| *h == hex::encode(net)));
+    let mut network_count = None;
+    if let (Some(net), true) = (foreign, force) {
+        // Forced over a backup that could not be merged: still read its
+        // number when the head is reachable, so the count carries on.
+        if let Ok(Some(chunk)) = client.chunk_get(&net).await {
+            network_count = open_envelope(&keys.enc, &chunk.content)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .and_then(|h| h.get("backups").and_then(|n| n.as_u64()));
+        }
+    }
+    let (prev, backups_count) = line_step(
+        known.as_ref(),
+        network_head.map(hex::encode).as_deref(),
+        network_count,
+        force,
+    )?;
     // Artwork: files an earlier pack holds keep their place; the rest
     // go into new packs (never a rewrite of an old one).
     let art_count = art_files.len();
@@ -1060,17 +1162,6 @@ async fn drive_backup(
         rmp_serde::to_vec(&manifest_map).map_err(|e| e.to_string())?,
     );
 
-    let prev = state
-        .last
-        .as_ref()
-        .and_then(|l| l.get("head").and_then(|h| h.as_str()))
-        .map(str::to_string);
-    let backups_count = state
-        .last
-        .as_ref()
-        .and_then(|l| l.get("backups").and_then(|b| b.as_u64()))
-        .unwrap_or(0)
-        + 1;
     let head = serde_json::json!({
         "v": 1,
         "created_ms": now_ms,
@@ -1132,6 +1223,7 @@ async fn drive_backup(
         "skipped": skipped,
     });
     state.last = Some(summary.clone());
+    state.line = Some((hex::encode(head_addr), backups_count));
     engine.backups.save_state(&state);
     tracing::info!(
         "backup #{backups_count} published: {total} objects ({uploaded} new), \
@@ -1641,6 +1733,12 @@ async fn drive_restore(
                     state.art.entry(hash.clone()).or_insert(loc.clone());
                 }
             }
+            // This device now holds what that head holds: its next
+            // backup carries the line on from it.
+            state.line = Some((
+                hex::encode(head_addr),
+                head.get("backups").and_then(|b| b.as_u64()).unwrap_or(0),
+            ));
             engine.backups.save_state(&state);
         }
     }
@@ -2033,6 +2131,58 @@ mod tests {
         assert!(!safe_art_file_name("a/b.jpg"));
         assert!(!safe_art_file_name(".hidden"));
         assert!(!safe_art_file_name(""));
+    }
+
+    #[test]
+    fn a_backup_links_to_the_networks_newest_head() {
+        let mine = ("aa".repeat(32), 3u64);
+        // First backup ever.
+        assert_eq!(line_step(None, None, None, false).unwrap(), (None, 1));
+        // The network still has this device's last backup.
+        assert_eq!(
+            line_step(Some(&mine), Some(&"AA".repeat(32)), None, false).unwrap(),
+            (Some("aa".repeat(32).to_uppercase()), 4)
+        );
+        // The pointer lookup found nothing: carry on from what is known.
+        assert_eq!(
+            line_step(Some(&mine), None, None, false).unwrap(),
+            (Some("aa".repeat(32)), 4)
+        );
+        // Another device backed up since: refused until merged…
+        let theirs = "bb".repeat(32);
+        assert_eq!(
+            line_step(Some(&mine), Some(&theirs), None, false).unwrap_err(),
+            NEWER_BACKUP
+        );
+        // …also for a device that has never backed up or restored.
+        assert!(line_step(None, Some(&theirs), None, false).is_err());
+        // Forced: links to the network's head and counts on from it.
+        assert_eq!(
+            line_step(Some(&mine), Some(&theirs), Some(7), true).unwrap(),
+            (Some(theirs.clone()), 8)
+        );
+        assert_eq!(
+            line_step(Some(&mine), Some(&theirs), None, true).unwrap(),
+            (Some(theirs.clone()), 4)
+        );
+    }
+
+    #[test]
+    fn the_line_survives_on_disk_and_falls_back_to_the_last_backup() {
+        let path = std::env::temp_dir().join(format!(
+            "wi-backup-line-{}-{:?}.json",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let mut state = BackupState::default();
+        state.last = Some(serde_json::json!({"ms": 7, "head": "ff", "backups": 3}));
+        // A state from before `line` existed knows its own last backup.
+        assert_eq!(state.known_line(), Some(("ff".into(), 3)));
+        state.line = Some(("ee".into(), 5));
+        state.save(&path);
+        let loaded = BackupState::load(&path);
+        assert_eq!(loaded.known_line(), Some(("ee".into(), 5)));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

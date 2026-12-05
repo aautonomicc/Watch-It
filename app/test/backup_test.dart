@@ -217,6 +217,139 @@ void main() {
     });
   });
 
+  group('runBackup after another device has backed up', () {
+    const backupDone = {
+      'kind': 'backup',
+      'phase': 'done',
+      'result': {'objects': 3, 'uploaded': 1, 'backups': 6, 'maps_missing': 0},
+    };
+    Map<String, dynamic> restoreDone(String name, int n) => {
+          'kind': 'restore',
+          'phase': 'done',
+          'result': {
+            'created_ms': 5,
+            'head': 'bb' * 32,
+            'doc': {
+              'v': 1,
+              'lists': [
+                {
+                  'title': 'Movies',
+                  'entries': [
+                    {'address': _addr(n), 'name': name, 'added_ms': 5},
+                  ],
+                },
+              ],
+            },
+            'maps_imported': 1,
+            'maps_failed': 0,
+            'art_files': const [],
+            'art_failed': 0,
+          },
+        };
+
+    setUp(() async {
+      await LibraryStore.save([
+        MediaList(id: 'l1', title: 'Movies', entries: [
+          MediaEntry(name: 'Mine (2020).mp4', address: _addr(1)),
+        ]),
+      ]);
+      await ProfileStore.instance.ensureLoaded();
+      fake.backupStatus = {
+        'configured': true,
+        'pointer': 'aa' * 32,
+        'line_head': 'cc' * 32,
+        'last': null,
+        'job': null,
+      };
+    });
+
+    test('its backup is merged in first and rides the new one', () async {
+      fake.backupPeek = {'found': true, 'head': 'BB' * 32};
+      fake.backupJobStates.add(restoreDone('Theirs (2021).mp4', 2));
+      fake.backupRunJobStates = [backupDone];
+      var merging = 0;
+      final summary = await service.runBackup(onMerging: () => merging++);
+      expect(merging, 1);
+      expect(fake.backupRestorePosts, hasLength(1));
+      expect(summary.merged, isNotNull);
+      expect(summary.merged!.entriesAdded, 1);
+      expect(summary.backups, 6);
+      // The payload was built AFTER the merge: both films are in it.
+      final posted =
+          jsonDecode(fake.backupRunPosts.single) as Map<String, dynamic>;
+      expect(posted['map_addrs'], containsAll([_addr(1), _addr(2)]));
+      expect(posted.containsKey('force'), isFalse);
+    });
+
+    test('a payload built before the merge is not used', () async {
+      fake.backupPeek = {'found': true, 'head': 'bb' * 32};
+      fake.backupJobStates.add(restoreDone('Theirs (2021).mp4', 2));
+      fake.backupRunJobStates = [backupDone];
+      final stale = await service.buildPayload();
+      await service.runBackup(payload: stale);
+      final posted =
+          jsonDecode(fake.backupRunPosts.single) as Map<String, dynamic>;
+      expect(posted['map_addrs'], contains(_addr(2)));
+    });
+
+    test('nothing is merged while the network still has our own head',
+        () async {
+      fake.backupPeek = {'found': true, 'head': 'CC' * 32};
+      fake.backupJobStates.add(backupDone);
+      final summary = await service.runBackup();
+      expect(summary.merged, isNull);
+      expect(fake.backupRestorePosts, isEmpty);
+      expect(fake.backupRunPosts, hasLength(1));
+    });
+
+    test('a first backup (no pointer yet) merges nothing', () async {
+      fake.backupPeek = {'found': false};
+      fake.backupJobStates.add(backupDone);
+      final summary = await service.runBackup();
+      expect(summary.merged, isNull);
+      expect(fake.backupRestorePosts, isEmpty);
+    });
+
+    test('a merge that fails stops the backup; force backs up anyway',
+        () async {
+      fake.backupPeek = {'found': true, 'head': 'bb' * 32};
+      fake.backupJobStates.add({
+        'kind': 'restore',
+        'phase': 'error',
+        'error': 'the backup head is not reachable right now',
+      });
+      await expectLater(
+        service.runBackup(),
+        throwsA(predicate((e) =>
+            e is BackupMergeException &&
+            e.message.contains('not reachable'))),
+      );
+      expect(fake.backupRunPosts, isEmpty);
+
+      fake.backupJobStates
+        ..clear()
+        ..add(backupDone);
+      final summary = await service.runBackup(force: true);
+      expect(summary.merged, isNull);
+      expect(fake.backupRestorePosts, hasLength(1));
+      final posted =
+          jsonDecode(fake.backupRunPosts.single) as Map<String, dynamic>;
+      expect(posted['force'], isTrue);
+    });
+
+    test('nothing is backed up when the check itself fails', () async {
+      fake.backupPeekFails = true;
+      await expectLater(
+        service.runBackup(),
+        throwsA(predicate((e) =>
+            e is BackupException &&
+            e is! BackupMergeException &&
+            e.message.contains('Could not check'))),
+      );
+      expect(fake.backupRunPosts, isEmpty);
+    });
+  });
+
   group('restore', () {
     test('merges the whole backup: entries, watch points, profiles with '
         'avatar, detail edits with artwork, TMDB rows and files', () async {
@@ -723,6 +856,58 @@ void main() {
       await tester.tap(find.text('OK'));
       await tester.pumpAndSettle();
       expect(find.text('Backup failed'), findsNothing);
+    });
+
+    testWidgets('a newer backup that cannot be merged asks before backing '
+        'up over it', (tester) async {
+      fake.backupStatus = {
+        'configured': true,
+        'pointer': 'aa' * 32,
+        'line_head': 'cc' * 32,
+        'last': null,
+        'job': null,
+      };
+      fake.backupPeek = {'found': true, 'head': 'bb' * 32};
+      fake.backupJobStates.add({
+        'kind': 'restore',
+        'phase': 'error',
+        'error': 'the backup head is not reachable right now',
+      });
+      fake.backupRunJobStates = [
+        {
+          'kind': 'backup',
+          'phase': 'done',
+          'result': {'objects': 2, 'uploaded': 2, 'backups': 3},
+        },
+      ];
+      final screenService = BackupService(
+        api: BackupApi(base: FakeEmbeddedHttp.base, token: 't'),
+      );
+      await tester.pumpWidget(MaterialApp(
+        theme: wiTheme(WiTokens.dark, brightness: Brightness.dark),
+        home: BackupScreen(service: screenService),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Back up now'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Back up'));
+      Future<void> until(Finder f) async {
+        for (var i = 0; i < 40 && f.evaluate().isEmpty; i++) {
+          await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 50)));
+          await tester.pump(const Duration(seconds: 1));
+        }
+      }
+
+      await until(find.text('A newer backup was not merged'));
+      expect(find.text('A newer backup was not merged'), findsOneWidget);
+      expect(find.textContaining('not reachable'), findsOneWidget);
+      expect(fake.backupRunPosts, isEmpty);
+      await tester.tap(find.text('Back up anyway'));
+      await until(find.textContaining('Backed up'));
+      expect(find.textContaining('Backed up'), findsOneWidget);
+      expect(
+          (jsonDecode(fake.backupRunPosts.single) as Map)['force'], isTrue);
     });
 
     testWidgets('a hardware wallet is told how many confirmations a '

@@ -31,6 +31,10 @@ class _BackupScreenState extends State<BackupScreen> {
 
   /// The running job's latest polled state, while one runs from here.
   BackupJob? _progress;
+
+  /// A newer backup from another device is being merged in before the
+  /// backup that was asked for.
+  bool _merging = false;
   bool _busy = false;
   bool _auto = false;
 
@@ -113,17 +117,54 @@ class _BackupScreenState extends State<BackupScreen> {
       _progress = null;
     });
     try {
-      final summary = await _service.runBackup(
-        onProgress: (job) {
-          if (mounted) setState(() => _progress = job);
-        },
-      );
+      BackupRunSummary summary;
+      try {
+        summary = await _runBackup(force: false);
+      } on BackupMergeException catch (e) {
+        if (!mounted) return;
+        setState(() => _merging = false);
+        final anyway = await showDialog<bool>(
+          context: navigator.context,
+          barrierDismissible: false,
+          builder: (context) => AlertDialog(
+            title: const Text('A newer backup was not merged'),
+            content: SingleChildScrollView(
+              child: Text(
+                '$e\n\n'
+                'Nothing was backed up. You can try again later. If you '
+                'back up anyway, anything that only the other device\'s '
+                'backup holds will not be in the newest backup (it stays '
+                'on that device and returns with its next backup).',
+                style: TextStyle(color: t.bone, fontSize: 14),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(true),
+                child: const Text('Back up anyway'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(false),
+                child: const Text('Not now'),
+              ),
+            ],
+          ),
+        );
+        if (anyway != true || !mounted) return;
+        summary = await _runBackup(force: true);
+      }
       if (!mounted) return;
+      final merged = summary.merged;
+      final backedUp = summary.uploaded == 0
+          ? 'Backup up to date — nothing had changed.'
+          : 'Backed up — ${summary.uploaded} of ${summary.objects} '
+              'object(s) uploaded.';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(summary.uploaded == 0
-            ? 'Backup up to date — nothing had changed.'
-            : 'Backed up — ${summary.uploaded} of ${summary.objects} '
-                'object(s) uploaded.'),
+        duration: Duration(seconds: merged == null ? 4 : 10),
+        content: Text(merged == null
+            ? backedUp
+            : 'A newer backup from another device was merged in first '
+                '(${merged.entriesAdded} list entries added). $backedUp'),
       ));
     } catch (e) {
       // A dialog, not a snackbar: a backup can run for minutes, and the
@@ -133,12 +174,29 @@ class _BackupScreenState extends State<BackupScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
+          _merging = false;
           _progress = null;
         });
         await _reload();
       }
     }
   }
+
+  Future<BackupRunSummary> _runBackup({required bool force}) =>
+      _service.runBackup(
+        force: force,
+        onMerging: () {
+          if (mounted) setState(() => _merging = true);
+        },
+        onProgress: (job) {
+          if (mounted) {
+            setState(() {
+              _progress = job;
+              if (job.kind == 'backup') _merging = false;
+            });
+          }
+        },
+      );
 
   Future<void> _restore() async {
     final t = WiTokens.of(context);
@@ -572,7 +630,10 @@ class _BackupScreenState extends State<BackupScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                _progress?.label ?? 'Starting…',
+                _merging
+                    ? 'Another device has backed up since — merging that '
+                        'backup in first. ${_progress?.label ?? ''}'
+                    : _progress?.label ?? 'Starting…',
                 style: TextStyle(color: t.ash, fontSize: 13),
               ),
               const SizedBox(height: 16),

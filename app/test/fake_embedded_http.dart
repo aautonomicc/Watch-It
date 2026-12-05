@@ -232,6 +232,13 @@ class FakeEmbeddedHttp extends HttpOverrides {
   final List<Map<String, dynamic>> backupJobStates = [];
   int _backupPolls = 0;
 
+  /// When set, replaces [backupJobStates] the moment `POST /backup/run`
+  /// lands (a restore's states first, then the backup's).
+  List<Map<String, dynamic>>? backupRunJobStates;
+
+  /// Makes `POST /backup/peek` answer 502.
+  bool backupPeekFails = false;
+
   /// Called with the posted `art_dir` when `POST /backup/restore` lands.
   void Function(String artDir)? onBackupRestore;
 
@@ -316,6 +323,12 @@ class FakeEmbeddedHttp extends HttpOverrides {
     if (method == 'POST' && path == '/backup/run') {
       backupRunPosts.add(utf8.decode(body));
       _backupPolls = 0;
+      final next = backupRunJobStates;
+      if (next != null) {
+        backupJobStates
+          ..clear()
+          ..addAll(next);
+      }
       return (200, utf8.encode(jsonEncode({'ok': true})));
     }
     if (method == 'POST' && path == '/backup/restore') {
@@ -361,6 +374,7 @@ class FakeEmbeddedHttp extends HttpOverrides {
     }
     if (method == 'POST' && path == '/backup/peek') {
       backupPeekPosts.add(utf8.decode(body));
+      if (backupPeekFails) return (502, utf8.encode('backup lookup failed'));
       return (200, utf8.encode(jsonEncode(backupPeek)));
     }
     if (method == 'POST' && path == '/backup/follow') {

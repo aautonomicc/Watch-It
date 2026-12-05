@@ -544,7 +544,13 @@ nearly free via network dedup (a local `backup_state.json` skips the
 upload rounds entirely for known hashes). An encrypted manifest lists
 the objects with their private shrunk data maps; its map rides in an
 encrypted HEAD chunk that also links the previous head (free walkable
-history); the pointer targets the head. Nothing is plaintext on the
+history); the pointer targets the head. Since 2026-12-05 a backup first
+reads the pointer: when it targets a head this device neither made nor
+restored (another device holding the same 12 words backed up since),
+the app merges that backup in, then backs up, and the new head links to
+the network's head (`line` in `backup_state.json` records the head a
+device last made or restored; the core refuses the backup otherwise,
+`"force": true` overrides). Nothing is plaintext on the
 network except the pointer record itself. Writes are paid (the wallet
 client: per-object `data_upload`, `chunk_put` for the head,
 `pointer_update`); READS ARE FREE — restore needs no wallet funds and

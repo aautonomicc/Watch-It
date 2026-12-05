@@ -1064,6 +1064,10 @@ async fn backup_status(engine: &'static Engine) -> Response {
         "pointer": pointer.map(hex::encode),
         "key": read.as_ref().map(|r| hex::encode(r.enc)),
         "last": engine.backups.last_json(fp.as_deref()),
+        // The newest head of this line that this device has made or
+        // restored: when the pointer targets another head, a different
+        // device has backed up since and the app merges that in first.
+        "line_head": engine.backups.line_head(fp.as_deref()),
         // A previous backup line exists on this install under a DIFFERENT
         // identity (the sign-to-derive update, or a swapped wallet): the
         // next backup starts fresh and re-uploads everything once. The
