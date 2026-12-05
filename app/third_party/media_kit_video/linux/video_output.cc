@@ -350,6 +350,156 @@ static void video_output_hold_window(GtkWidget* widget) {
   gdk_window_freeze_updates(window);
 }
 
+// Fullscreen compositor bypass (X11): while an output is on a fullscreen
+// window, ask the window manager to stop compositing it
+// (_NET_WM_BYPASS_COMPOSITOR = 1, what plain mpv sets by default). The
+// traces from the Intel laptop show pictures landing a few ms early or late
+// two to three times as often with Cinnamon compositing the window.
+// WATCHIT_BYPASS_COMPOSITOR=0 turns it off. GTK thread only.
+static gint g_bypass_enabled = -1; /* -1 = env not read yet */
+static GdkWindow* g_bypass_window = NULL;
+
+static void video_output_set_bypass_hint(GdkWindow* window, gboolean on) {
+  if (window == NULL || gdk_window_is_destroyed(window) ||
+      !GDK_IS_X11_WINDOW(window)) {
+    return;
+  }
+  GdkAtom prop = gdk_atom_intern_static_string("_NET_WM_BYPASS_COMPOSITOR");
+  if (on) {
+    gulong value = 1; /* format 32 is passed as long */
+    gdk_property_change(window, prop, gdk_atom_intern_static_string("CARDINAL"),
+                        32, GDK_PROP_MODE_REPLACE, (const guchar*)&value, 1);
+  } else {
+    gdk_property_delete(window, prop);
+  }
+  g_printerr("watchit: compositor bypass hint %s\n", on ? "set" : "cleared");
+}
+
+static void video_output_clear_bypass(void) {
+  if (g_bypass_window != NULL) {
+    video_output_set_bypass_hint(g_bypass_window, FALSE);
+    g_object_unref(g_bypass_window);
+    g_bypass_window = NULL;
+  }
+}
+
+static void video_output_sync_bypass(GtkWidget* widget) {
+  if (g_bypass_enabled < 0) {
+    const gchar* v = g_getenv("WATCHIT_BYPASS_COMPOSITOR");
+    g_bypass_enabled = !(v != NULL && (g_strcmp0(v, "0") == 0 ||
+                                       g_ascii_strcasecmp(v, "false") == 0 ||
+                                       g_ascii_strcasecmp(v, "off") == 0));
+  }
+  if (!g_bypass_enabled) {
+    return;
+  }
+  GdkWindow* window = gtk_widget_get_window(widget);
+  if (window != NULL) {
+    window = gdk_window_get_toplevel(window);
+  }
+  gboolean fullscreen =
+      window != NULL && !gdk_window_is_destroyed(window) &&
+      GDK_IS_X11_WINDOW(window) &&
+      (gdk_window_get_state(window) & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+  if (fullscreen) {
+    if (g_bypass_window != window) {
+      video_output_clear_bypass();
+      g_bypass_window = GDK_WINDOW(g_object_ref(window));
+      video_output_set_bypass_hint(window, TRUE);
+    }
+  } else {
+    video_output_clear_bypass();
+  }
+}
+
+// WATCHIT_PRESENT_TRACE=1: one line per frame-clock tick, saying when it
+// came and what the GTK thread did since the one before, and one line per
+// frame the compositor has reported on (GDK frame timings). GTK thread only.
+static gint64 g_trace_idle_us = 0;   /* main loop asleep since the last tick */
+static gint64 g_trace_poll_start_us = 0;
+
+static gboolean trace_source_prepare(GSource* source, gint* timeout) {
+  *timeout = -1;
+  g_trace_poll_start_us = g_get_monotonic_time();
+  return FALSE;
+}
+
+static gboolean trace_source_check(GSource* source) {
+  if (g_trace_poll_start_us != 0) {
+    g_trace_idle_us += g_get_monotonic_time() - g_trace_poll_start_us;
+    g_trace_poll_start_us = 0;
+  }
+  return FALSE;
+}
+
+static gboolean trace_source_dispatch(GSource* source,
+                                      GSourceFunc callback,
+                                      gpointer data) {
+  return G_SOURCE_CONTINUE;
+}
+
+static GSourceFuncs g_trace_source_funcs = {
+    trace_source_prepare, trace_source_check, trace_source_dispatch, NULL,
+    NULL, NULL};
+
+static void video_output_trace_tick(GdkFrameClock* clock) {
+  static gboolean source_added = FALSE;
+  static gint64 last_frame_time = 0, last_wall = 0, last_reported = -1;
+  gint64 frame_time = gdk_frame_clock_get_frame_time(clock);
+  if (frame_time == last_frame_time) {
+    return; /* a second output on the same tick */
+  }
+  gint64 now = g_get_monotonic_time();
+  if (!source_added) {
+    source_added = TRUE;
+    GSource* source = g_source_new(&g_trace_source_funcs, sizeof(GSource));
+    g_source_attach(source, g_main_context_default());
+    g_source_unref(source);
+    g_trace_idle_us = 0;
+  } else {
+    gint64 dt = now - last_wall;
+    gint64 busy = dt - g_trace_idle_us;
+    // dt: wall time since the tick before. ft: the same by GDK's frame
+    // time. busy: of dt, how long the GTK thread was running (not asleep
+    // in its main loop). lag: how long after its frame time the tick ran.
+    g_printerr("pace tick  t=%" G_GINT64_FORMAT " tick=%" G_GINT64_FORMAT
+               " dt=%" G_GINT64_FORMAT "us ft=%" G_GINT64_FORMAT
+               "us busy=%" G_GINT64_FORMAT "us lag=%" G_GINT64_FORMAT "us\n",
+               now / 1000, present_hooks_tick_seq(), dt,
+               frame_time - last_frame_time, busy < 0 ? 0 : busy,
+               now - frame_time);
+  }
+  g_trace_idle_us = 0;
+  last_wall = now;
+  last_frame_time = frame_time;
+  // Frames the compositor has finished reporting on since the last tick.
+  gint64 counter = gdk_frame_clock_get_frame_counter(clock);
+  gint64 start = gdk_frame_clock_get_history_start(clock);
+  if (last_reported < start - 1 || last_reported >= counter) {
+    last_reported = MAX(start - 1, counter - 8);
+  }
+  for (gint64 c = last_reported + 1; c < counter; c++) {
+    GdkFrameTimings* timings = gdk_frame_clock_get_timings(clock, c);
+    if (timings == NULL) {
+      last_reported = c;
+      continue;
+    }
+    if (!gdk_frame_timings_get_complete(timings)) {
+      break;
+    }
+    gint64 ft = gdk_frame_timings_get_frame_time(timings);
+    gint64 shown = gdk_frame_timings_get_presentation_time(timings);
+    // shown: the compositor's time for the frame reaching the screen,
+    // after the frame time (-1 = the compositor gave none).
+    g_printerr("pace drawn frame=%" G_GINT64_FORMAT " t=%" G_GINT64_FORMAT
+               " shown=%" G_GINT64_FORMAT "us refresh=%" G_GINT64_FORMAT
+               "us\n",
+               c, ft / 1000, shown != 0 ? shown - ft : (gint64)-1,
+               gdk_frame_timings_get_refresh_interval(timings));
+    last_reported = c;
+  }
+}
+
 // GdkFrameClock tick on the FlView: GTK's own frame cadence. Under a
 // compositor GDK freezes this clock until _NET_WM_FRAME_DRAWN comes back,
 // so a low tick rate here means the compositor is pacing the window.
@@ -373,6 +523,10 @@ static gboolean video_output_tick_cb(GtkWidget* widget,
   // only repeat the frame on screen: hold the window's paints until then.
   gint pace = present_hooks_tick(gdk_frame_clock_get_frame_time(clock),
                                  refresh);
+  if (present_hooks_trace()) {
+    video_output_trace_tick(clock);
+  }
+  video_output_sync_bypass(widget);
   if (pace == PRESENT_TICK_HOLD) {
     video_output_hold_window(widget);
   } else {
@@ -431,6 +585,7 @@ static void video_output_observe_view(VideoOutput* self, FlView* view) {
 
 static void video_output_unobserve_view(VideoOutput* self) {
   video_output_release_window();
+  video_output_clear_bypass();
   if (self->view != NULL && GTK_IS_WIDGET(self->view)) {
     if (self->tick_callback_id != 0) {
       gtk_widget_remove_tick_callback(GTK_WIDGET(self->view),
@@ -499,6 +654,8 @@ void video_output_get_render_stats(VideoOutput* self,
     out->pace_not_drawn = ph.pace_not_drawn;
     out->pace_ui_only = ph.pace_ui_only;
     out->pace_older_first = ph.pace_older_first;
+    out->bypass_compositor =
+        g_bypass_enabled == 0 ? 0 : g_bypass_window != NULL ? 2 : 1;
     if (out->pace_active) {
       for (int i = 0; i < 4; i++) {
         out->hold[i] = ph.pace_hold[i];

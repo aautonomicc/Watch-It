@@ -742,6 +742,7 @@ void main() {
       'pace_not_drawn': 3,
       'pace_older_first': true,
       'pace_ui_only': 12,
+      'bypass_compositor': 2,
     }, at);
     final pace10 = paceRows(t10).single.value;
     expect(pace10,
@@ -750,5 +751,9 @@ void main() {
     expect(pace10, contains('UI-only frames 12'));
     expect(pace, isNot(contains('UI-only frames')));
     expect(t10.environment()['Present: older-first'], '1 (default)');
+    expect(t10.environment()['Present: bypass-compositor'],
+        '1 (default) · hint set (fullscreen)');
+    expect(snap.environment().containsKey('Present: bypass-compositor'),
+        isFalse);
   });
 }

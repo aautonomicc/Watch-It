@@ -99,6 +99,7 @@ gboolean present_hooks_pacing(void);              /* hooks in, N > 0 */
 void present_hooks_pace_output(gboolean added);   /* an output with a render
                                                      thread came or went */
 gint64 present_hooks_tick_seq(void);
+gboolean present_hooks_trace(void);            /* WATCHIT_PRESENT_TRACE=1 */
 /* Raster thread, from the texture populate: the video frame handed to the
  * Flutter frame being drawn and the tick it was published on. */
 void present_hooks_note_video(gint64 serial, gint64 publish_tick);

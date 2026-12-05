@@ -234,6 +234,8 @@ static void media_kit_video_plugin_handle_method_call(
                                fl_value_new_int(st.pace_ui_only));
       fl_value_set_string_take(result, "pace_older_first",
                                fl_value_new_bool(st.pace_older_first));
+      fl_value_set_string_take(result, "bypass_compositor",
+                               fl_value_new_int(st.bypass_compositor));
       // The embedder's X11 present copies (see present_hooks.h).
       PresentHookStats ph = {};
       present_hooks_get_stats(&ph);

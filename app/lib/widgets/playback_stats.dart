@@ -361,6 +361,12 @@ class NativeRenderSnapshot {
         if (raw.containsKey('pace_older_first'))
           'Present: older-first':
               flag('pace_older_first') ? '1 (default)' : '0',
+        if (raw.containsKey('bypass_compositor'))
+          'Present: bypass-compositor': switch (count('bypass_compositor')) {
+            0 => '0',
+            2 => '1 (default) · hint set (fullscreen)',
+            _ => '1 (default) · not fullscreen',
+          },
       },
     };
   }

@@ -725,6 +725,10 @@ void present_hooks_pace_output(gboolean added) {
   g_mutex_unlock(&g_frame_mutex);
 }
 
+gboolean present_hooks_trace(void) {
+  return g_trace;
+}
+
 gint64 present_hooks_tick_seq(void) {
   return get(&g_tick_seq);
 }
