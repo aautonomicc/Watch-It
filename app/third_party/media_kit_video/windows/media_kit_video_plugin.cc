@@ -7,6 +7,7 @@
 // LICENSE file.
 #include "media_kit_video_plugin.h"
 #include "utils.h"
+#include "video_window.h"
 
 #include <Windows.h>
 
@@ -208,6 +209,53 @@ void MediaKitVideoPlugin::HandleMethodCall(
     auto window =
         ::GetAncestor(registrar_->GetView()->GetNativeWindow(), GA_ROOT);
     Utils::ExitNativeFullscreen(window);
+    result->Success(flutter::EncodableValue(std::monostate{}));
+  } else if (method_call.method_name().compare("VideoWindow.Supported") == 0) {
+    // W@tch: mpv draws the picture into a child window of its own.
+    result->Success(flutter::EncodableValue(true));
+  } else if (method_call.method_name().compare("VideoWindow.Create") == 0) {
+    const int64_t id =
+        VideoWindowCreate(registrar_->GetView()->GetNativeWindow());
+    result->Success(flutter::EncodableValue(id));
+  } else if (method_call.method_name().compare("VideoWindow.Update") == 0) {
+    auto arguments = std::get<flutter::EncodableMap>(*method_call.arguments());
+    auto int_of = [&](const char* key) -> int64_t {
+      auto it = arguments.find(flutter::EncodableValue(key));
+      if (it == arguments.end()) return 0;
+      return it->second.IsNull() ? 0 : it->second.LongValue();
+    };
+    bool visible = false;
+    auto visible_it = arguments.find(flutter::EncodableValue("visible"));
+    if (visible_it != arguments.end() &&
+        std::holds_alternative<bool>(visible_it->second)) {
+      visible = std::get<bool>(visible_it->second);
+    }
+    std::vector<int> holes;
+    auto holes_it = arguments.find(flutter::EncodableValue("holes"));
+    if (holes_it != arguments.end()) {
+      const auto& value = holes_it->second;
+      if (auto list = std::get_if<flutter::EncodableList>(&value)) {
+        for (const auto& item : *list) {
+          holes.push_back(static_cast<int>(item.LongValue()));
+        }
+      } else if (auto ints = std::get_if<std::vector<int32_t>>(&value)) {
+        holes.assign(ints->begin(), ints->end());
+      } else if (auto longs = std::get_if<std::vector<int64_t>>(&value)) {
+        for (auto v : *longs) holes.push_back(static_cast<int>(v));
+      }
+    }
+    VideoWindowUpdate(registrar_->GetView()->GetNativeWindow(), int_of("xid"),
+                      visible, static_cast<int>(int_of("x")),
+                      static_cast<int>(int_of("y")),
+                      static_cast<int>(int_of("width")),
+                      static_cast<int>(int_of("height")), holes);
+    result->Success(flutter::EncodableValue(std::monostate{}));
+  } else if (method_call.method_name().compare("VideoWindow.Destroy") == 0) {
+    auto arguments = std::get<flutter::EncodableMap>(*method_call.arguments());
+    auto it = arguments.find(flutter::EncodableValue("xid"));
+    if (it != arguments.end() && !it->second.IsNull()) {
+      VideoWindowDestroy(it->second.LongValue());
+    }
     result->Success(flutter::EncodableValue(std::monostate{}));
   } else {
     result->NotImplemented();

@@ -30,9 +30,23 @@ jobs:
           cache: true
       - name: Build Flutter Windows app
         working-directory: app
+        shell: pwsh
         run: |
           flutter pub get
-          flutter build windows --release
+          # Test builds (tags like v0.1.0-alpha.133-test15) show their name
+          # in the home-screen bar, as scripts/build_appimage.sh does.
+          $defines = @()
+          if ("${{ github.ref_name }}" -match '-test\d+$') {
+            $base = (Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)').Matches[0].Groups[1].Value
+            $base = $base -replace '\+', '-alpha.'
+            $defines = @(
+              "--dart-define=WATCHIT_PRERELEASE=${{ github.ref_name }}",
+              "--dart-define=WATCHIT_BASE_VERSION=v$base",
+              "--dart-define=WATCHIT_COMMIT=$((git rev-parse --short HEAD))",
+              "--dart-define=WATCHIT_BUILT=$((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC"
+            )
+          }
+          flutter build windows --release @defines
       # Publish quality tiers need ffmpeg/ffprobe beside watchit.exe.
       # BtbN shared build (small exes + DLLs shared between them) is
       # ~half the size of two static exes; pinned tag + sha256 keeps the

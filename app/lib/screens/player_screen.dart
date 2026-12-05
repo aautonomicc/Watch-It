@@ -359,7 +359,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         await platform.setProperty('gpu-sw', 'yes');
       }
       final vo = env['WATCHIT_MPV_VO'] ?? '';
-      await platform.setProperty('vo', vo.isEmpty ? 'gpu,x11' : vo);
+      await platform.setProperty(
+        'vo',
+        vo.isNotEmpty ? vo : (Platform.isWindows ? 'gpu' : 'gpu,x11'),
+      );
     } catch (e) {
       debugPrint('player: video window setup failed: $e');
     }
@@ -532,7 +535,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!chain || !mounted || !_completed || _upNext != null) return;
       setState(() {
         _upNext = next;
-        _countdown = 10;
+        _countdown = 5;
       });
       _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted || _trackMenuOpen) return;
@@ -709,8 +712,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       'Flutter renderer': ImpellerSettings.currentRenderer ?? 'default',
       if (_ownWindow)
         'Video output':
-            'mpv window (X11): mpv presents the picture itself, '
-            'not through Flutter'
+            'mpv window (${Platform.isWindows ? 'Windows child window' : 'X11'}): '
+            'mpv presents the picture itself, not through Flutter'
       else
         'Video output': switch (_videoOutputHardware) {
           true => 'hardware (mpv → GL texture, isolated EGL context)',
@@ -728,7 +731,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // the raw block below is what is really in force.
       'Pacing: video-sync': knob(
         'WATCHIT_MPV_VIDEO_SYNC',
-        Platform.isLinux && (_ownWindow || env['WATCHIT_RENDER_THREAD'] != '0')
+        _ownWindow || (Platform.isLinux && env['WATCHIT_RENDER_THREAD'] != '0')
             ? 'display-resample'
             : 'audio',
       ),

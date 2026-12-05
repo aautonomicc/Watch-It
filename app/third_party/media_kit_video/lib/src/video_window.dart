@@ -1,6 +1,8 @@
-// W@tch: mpv draws the picture into an X11 window of its own (Linux X11).
+// W@tch: mpv draws the picture into a window of its own (Linux X11, and
+// Windows as a child window).
 //
-// See linux/include/media_kit_video/video_window.h for the native half. This
+// See linux/include/media_kit_video/video_window.h and
+// windows/video_window.h for the native halves. This
 // file places that window from the widget tree:
 //
 // * [VideoWindowSurface] marks the area the picture fills (the video
@@ -24,13 +26,14 @@ class VideoWindow {
   static const _channel = MethodChannel('com.alexmercerind/media_kit_video');
 
   /// Whether the picture can be drawn by mpv in its own window. Set by
-  /// [init]; false everywhere but Linux X11 and with `WATCHIT_MPV_WINDOW=0`.
+  /// [init]; false everywhere but Linux X11 and Windows, and with
+  /// `WATCHIT_MPV_WINDOW=0`.
   static bool supported = false;
 
   /// Asks the platform once. Call before the first player is created.
   static Future<void> init() async {
     supported = false;
-    if (kIsWeb || !Platform.isLinux) return;
+    if (kIsWeb || !(Platform.isLinux || Platform.isWindows)) return;
     if (Platform.environment['WATCHIT_MPV_WINDOW'] == '0') return;
     try {
       supported =
