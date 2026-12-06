@@ -67,6 +67,11 @@ class _FakePlayer implements AlbumAudioPlayer {
     _playing.add(playing);
   }
 
+  final List<double> volumes = [];
+
+  @override
+  Future<void> setVolume(double volume) async => volumes.add(volume);
+
   @override
   Future<void> seek(Duration position) async => _position.add(position);
 

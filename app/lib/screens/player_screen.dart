@@ -9,6 +9,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'detail_screen.dart';
+import '../services/audio_volume.dart';
 import '../services/impeller.dart';
 
 import '../models/media_list.dart';
@@ -241,6 +242,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ),
     );
     if (_ownWindow) _windowReady = _setUpOwnWindow();
+    // Music follows the shared volume (the control under the transport).
+    AudioVolume.instance.addListener(_applyAudioVolume);
+    _applyAudioVolume();
+    unawaited(AudioVolume.instance.ensureLoaded());
     final platform = _player.platform;
     if (platform is NativePlayer) {
       // Cold chunk fetches can exceed mpv's default 60s network timeout,
@@ -593,6 +598,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _duration = Duration.zero;
     });
     _rebuildSeekPreview();
+    _applyAudioVolume();
     _feedNowPlaying();
     _player.open(Media(source.url));
   }
@@ -627,6 +633,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final duration = _player.state.duration;
     if (duration <= Duration.zero) return;
     unawaited(_player.seek(duration * fraction));
+  }
+
+  void _applyAudioVolume() {
+    if (_isAudio) unawaited(_player.setVolume(AudioVolume.instance.value));
   }
 
   void _volumeBy(double delta) {
@@ -879,6 +889,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final tv = TvSettings.instance;
       WidgetsBinding.instance.addPostFrameCallback((_) => tv.popFullBleed());
     }
+    AudioVolume.instance.removeListener(_applyAudioVolume);
     _saveProgress(notify: true);
     _healthTimer?.cancel();
     _countdownTimer?.cancel();
@@ -1492,32 +1503,43 @@ class AudioPlayerView extends StatelessWidget {
                   ),
                 ],
               ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  IconButton(
-                    tooltip: 'Back 10 seconds',
-                    onPressed: () => _seekBy(const Duration(seconds: -10)),
-                    icon: Icon(Icons.replay_10, size: 28, color: t.bone),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Back 10 seconds',
+                        onPressed: () => _seekBy(const Duration(seconds: -10)),
+                        icon: Icon(Icons.replay_10, size: 28, color: t.bone),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        tooltip: playing ? 'Pause' : 'Play',
+                        style: IconButton.styleFrom(
+                          backgroundColor: t.accent,
+                          foregroundColor: t.ink,
+                        ),
+                        onPressed: onPlayPause,
+                        icon: Icon(
+                          playing ? Icons.pause : Icons.play_arrow,
+                          size: 32,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton(
+                        tooltip: 'Forward 30 seconds',
+                        onPressed: () => _seekBy(const Duration(seconds: 30)),
+                        icon: Icon(Icons.forward_30, size: 28, color: t.bone),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    tooltip: playing ? 'Pause' : 'Play',
-                    style: IconButton.styleFrom(
-                      backgroundColor: t.accent,
-                      foregroundColor: t.ink,
-                    ),
-                    onPressed: onPlayPause,
-                    icon: Icon(
-                      playing ? Icons.pause : Icons.play_arrow,
-                      size: 32,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: 'Forward 30 seconds',
-                    onPressed: () => _seekBy(const Duration(seconds: 30)),
-                    icon: Icon(Icons.forward_30, size: 28, color: t.bone),
+                  WiVolumeControl(
+                    activeColor: t.accent,
+                    inactiveColor: t.ink2,
+                    iconColor: t.ash,
                   ),
                 ],
               ),

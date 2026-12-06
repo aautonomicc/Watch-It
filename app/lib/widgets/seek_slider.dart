@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../screens/publish_screen.dart' show isDesktopPlatform;
+import '../services/audio_volume.dart';
+import '../services/tv_settings.dart';
+
 /// Horizontal seek bar for the audio players.
 ///
 /// A plain Material [Slider] maps ALL four arrow keys to value adjustment
@@ -125,4 +129,62 @@ class AudioMediaKeys extends StatelessWidget {
     onKeyEvent: _onKey,
     child: child,
   );
+}
+
+/// Mute button + volume slider for the audio players' transport, bound
+/// to the shared [AudioVolume]. Desktop only: phones and TVs have their
+/// own volume keys, so the control renders nothing there.
+class WiVolumeControl extends StatelessWidget {
+  const WiVolumeControl({
+    super.key,
+    this.activeColor,
+    this.inactiveColor,
+    this.iconColor,
+  });
+
+  final Color? activeColor;
+  final Color? inactiveColor;
+  final Color? iconColor;
+
+  static bool get shown => isDesktopPlatform && !TvSettings.instance.enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!shown) return const SizedBox.shrink();
+    final volume = AudioVolume.instance;
+    return ValueListenableBuilder<double>(
+      valueListenable: volume,
+      builder: (context, level, _) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: level > 0 ? 'Mute' : 'Unmute',
+            onPressed: volume.toggleMute,
+            icon: Icon(
+              level <= 0
+                  ? Icons.volume_off
+                  : level < 50
+                  ? Icons.volume_down
+                  : Icons.volume_up,
+              size: 20,
+              color: iconColor,
+            ),
+          ),
+          SizedBox(
+            width: 150,
+            child: Semantics(
+              label: 'Volume',
+              child: WiSeekSlider(
+                value: level,
+                max: 100,
+                activeColor: activeColor,
+                inactiveColor: inactiveColor,
+                onChanged: volume.set,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

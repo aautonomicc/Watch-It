@@ -66,7 +66,7 @@ void main() {
     // No artwork cached — the music-note placeholder fills the square.
     expect(find.byIcon(Icons.music_note), findsOneWidget);
     // Transport: seek bar, skips, pause (it is playing).
-    expect(find.byType(Slider), findsOneWidget);
+    expect(find.byType(Slider), findsNWidgets(2));
     expect(find.byIcon(Icons.replay_10), findsOneWidget);
     expect(find.byIcon(Icons.forward_30), findsOneWidget);
     expect(find.byIcon(Icons.pause), findsOneWidget);
@@ -104,7 +104,7 @@ void main() {
 
   testWidgets('unknown duration disables the seek bar', (tester) async {
     await pumpView(tester, duration: Duration.zero);
-    final slider = tester.widget<Slider>(find.byType(Slider));
+    final slider = tester.widget<Slider>(find.byType(Slider).first);
     expect(slider.onChanged, isNull);
   });
 
@@ -114,7 +114,7 @@ void main() {
   testWidgets('TV autofocuses the seek bar; desktop/mobile does not',
       (tester) async {
     await pumpView(tester);
-    expect(tester.widget<Slider>(find.byType(Slider)).autofocus, isFalse);
+    expect(tester.widget<Slider>(find.byType(Slider).first).autofocus, isFalse);
 
     TvSettings.instance.dispose();
     TvSettings.instance = TvSettings(enabled: true);

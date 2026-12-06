@@ -1,3 +1,4 @@
+import 'audio_volume.dart';
 import 'dart:async';
 import 'dart:math';
 
@@ -20,6 +21,9 @@ abstract class AlbumAudioPlayer {
   Future<void> open(String url);
   Future<void> playOrPause();
   Future<void> seek(Duration position);
+
+  /// 0–100.
+  Future<void> setVolume(double volume);
   Stream<bool> get playingStream;
   Stream<Duration> get positionStream;
   Stream<Duration> get durationStream;
@@ -38,6 +42,8 @@ class _MediaKitAudioPlayer implements AlbumAudioPlayer {
   Future<void> playOrPause() => _player.playOrPause();
   @override
   Future<void> seek(Duration position) => _player.seek(position);
+  @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume);
   @override
   Stream<bool> get playingStream => _player.stream.playing;
   @override
@@ -140,6 +146,7 @@ class PlayQueueController extends ChangeNotifier {
     for (final s in _subs) {
       s.cancel();
     }
+    AudioVolume.instance.removeListener(_applyVolume);
     unawaited(_player?.dispose());
     NowPlaying.instance.clear(this);
     NetworkPause.instance.setStreamingActive(this, false);
@@ -149,11 +156,18 @@ class PlayQueueController extends ChangeNotifier {
     super.dispose();
   }
 
+  /// The shared music volume (the volume control beside the transport).
+  void _applyVolume() =>
+      unawaited(_player?.setVolume(AudioVolume.instance.value));
+
   AlbumAudioPlayer _ensurePlayer() {
     final existing = _player;
     if (existing != null) return existing;
     final player = _playerFactory();
     _player = player;
+    AudioVolume.instance.addListener(_applyVolume);
+    _applyVolume();
+    unawaited(AudioVolume.instance.ensureLoaded());
     _subs.addAll([
       player.playingStream.listen((playing) {
         // Feeds the idle auto-pause (see NetworkPause): audio playing

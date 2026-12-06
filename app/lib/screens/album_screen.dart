@@ -710,8 +710,15 @@ class _AlbumScreenState extends State<AlbumScreen>
                     fontFamilyFallback: wiMonoFallback)),
           ],
         ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        // Transport, with the volume control beside it where the
+        // width allows (it wraps underneath on narrow windows).
+        Center(
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
             IconButton(
               tooltip: _queue.shuffle ? 'Shuffle off' : 'Shuffle',
@@ -750,6 +757,14 @@ class _AlbumScreenState extends State<AlbumScreen>
                   size: 22, color: fav ? t.accent : t.ash),
             ),
           ],
+        ),
+WiVolumeControl(
+              activeColor: t.accent,
+              inactiveColor: t.ink2,
+              iconColor: t.ash,
+            ),
+            ],
+          ),
         ),
       ],
     );

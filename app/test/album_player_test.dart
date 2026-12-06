@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:watchit/services/audio_volume.dart';
+import 'package:watchit/widgets/seek_slider.dart';
 import 'package:watchit/db/app_database.dart';
 import 'package:watchit/models/media_list.dart';
 import 'package:watchit/screens/album_screen.dart';
@@ -61,6 +63,11 @@ class _FakePlayer implements AlbumAudioPlayer {
   }
 
   final seeks = <Duration>[];
+
+  final List<double> volumes = [];
+
+  @override
+  Future<void> setVolume(double volume) async => volumes.add(volume);
 
   @override
   Future<void> seek(Duration position) async {
@@ -146,12 +153,52 @@ void main() {
     expect(find.byIcon(Icons.pause), findsOneWidget);
     expect(find.byIcon(Icons.skip_next), findsOneWidget);
     expect(find.byIcon(Icons.favorite_border), findsOneWidget);
-    expect(find.byType(Slider), findsOneWidget);
+    expect(find.byType(Slider), findsNWidgets(2));
     // The playing row is marked; no navigation happened.
     expect(find.byIcon(Icons.graphic_eq), findsOneWidget);
     expect(find.byType(DetailScreen), findsNothing);
     // Play album is folded away while something plays.
     expect(find.text('Play album'), findsNothing);
+  });
+
+  testWidgets('the volume control sets, mutes and remembers the music volume',
+      (tester) async {
+    AudioVolume.instance = AudioVolume();
+    await pumpAlbum(tester);
+    // Nothing plays yet: no volume control.
+    expect(find.byType(WiVolumeControl), findsNothing);
+
+    await tester.tap(find.text('Love In Vain'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byType(WiVolumeControl), findsOneWidget);
+    // The player starts at the shared level.
+    expect(player.volumes.last, 100);
+
+    final slider = find.descendant(
+      of: find.byType(WiVolumeControl),
+      matching: find.byType(Slider),
+    );
+    // Tap the middle of the bar: half volume.
+    await tester.tap(slider);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(player.volumes.last, closeTo(50, 2));
+    final half = player.volumes.last;
+
+    await tester.tap(find.byTooltip('Mute'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(player.volumes.last, 0);
+    expect(find.byIcon(Icons.volume_off), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Unmute'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(player.volumes.last, half);
+
+    // Remembered for the next launch.
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getDouble(AudioVolume.prefKey), half);
+    final fresh = AudioVolume();
+    await fresh.ensureLoaded();
+    expect(fresh.value, half);
   });
 
   testWidgets('the pencil opens the album editor; a playing track '
