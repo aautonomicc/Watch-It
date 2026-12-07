@@ -47,7 +47,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
@@ -195,6 +195,13 @@ pub struct DataUsage {
     ant_baseline: Mutex<Option<(u64, u64)>>,
     /// When the last ant summary arrived (for `stale_secs`).
     ant_last_at: Mutex<Option<Instant>>,
+    /// When this accumulator was created — the start of the first
+    /// summary's interval, before any summary has arrived.
+    created_at: Instant,
+    /// Set by `reset()`, taken by the next ant summary: that summary
+    /// covers time on both sides of the reset, so only the share after
+    /// the reset goes into the new period.
+    ant_reset_at: Mutex<Option<Instant>>,
     /// Last seen `FETCHED_BYTES` value (process-cumulative).
     media_baseline: AtomicU64,
     /// Whether the device is currently on mobile data, as last reported
@@ -225,6 +232,8 @@ impl DataUsage {
             path: Mutex::new(None),
             ant_baseline: Mutex::new(None),
             ant_last_at: Mutex::new(None),
+            created_at: Instant::now(),
+            ant_reset_at: Mutex::new(None),
             media_baseline: AtomicU64::new(0),
             mobile: AtomicBool::new(false),
             days: Mutex::new(BTreeMap::new()),
@@ -339,11 +348,25 @@ impl DataUsage {
             delta
         };
         let mobile = self.on_mobile();
-        self.ant.add(dtx, drx, mobile);
+        let now = Instant::now();
+        let interval_start = self.ant_last_at.lock().unwrap().unwrap_or(self.created_at);
+        // The summary arrives only every ~5 min, so one that follows a
+        // reset also covers time before it. The counter's value at the
+        // reset is not known; split the delta by time instead.
+        let (ptx, prx) = match self.ant_reset_at.lock().unwrap().take() {
+            Some(reset_at) if reset_at > interval_start => {
+                let interval = now.duration_since(interval_start);
+                let after = now.duration_since(reset_at);
+                (period_share(dtx, interval, after), period_share(drx, interval, after))
+            }
+            _ => (dtx, drx),
+        };
+        self.ant.add(ptx, prx, mobile);
         if dtx > 0 || drx > 0 {
+            // Day buckets survive a reset, so they take the whole delta.
             self.add_day(DaySlot::Ant, dtx, drx, mobile);
         }
-        *self.ant_last_at.lock().unwrap() = Some(Instant::now());
+        *self.ant_last_at.lock().unwrap() = Some(now);
         self.dirty.store(true, Ordering::Relaxed);
     }
 
@@ -416,6 +439,7 @@ impl DataUsage {
         // can't leak into the new period on the next fold.
         self.media_baseline
             .store(crate::engine::FETCHED_BYTES.load(Ordering::Relaxed), Ordering::Relaxed);
+        *self.ant_reset_at.lock().unwrap() = Some(Instant::now());
         self.ant.zero();
         self.mywatch.zero();
         self.media_rx.store(0, Ordering::Relaxed);
@@ -548,6 +572,16 @@ impl<S: Subscriber> Layer<S> for AntTrafficLayer {
     }
 }
 
+/// The part of `delta` (bytes counted over `interval`) that falls in the
+/// last `after` of it, assuming an even rate.
+fn period_share(delta: u64, interval: Duration, after: Duration) -> u64 {
+    let total = interval.as_millis();
+    if total == 0 || after >= interval {
+        return delta;
+    }
+    (delta as u128 * after.as_millis() / total) as u64
+}
+
 /// Delta-fold one x0x per-connection sample into the running baselines.
 /// Returns the (tx, rx) delta to add to the period. A vacant key is a
 /// connection observed for the first time — all its bytes so far belong
@@ -663,6 +697,48 @@ mod tests {
         assert_eq!(u.ant.tx.load(Ordering::Relaxed), 1600);
         assert_eq!(u.ant.rx.load(Ordering::Relaxed), 2650);
         assert!(u.ant_stale_secs().is_some());
+    }
+
+    #[test]
+    fn period_share_splits_by_time() {
+        let s = Duration::from_secs;
+        assert_eq!(period_share(3000, s(300), s(100)), 1000);
+        assert_eq!(period_share(3000, s(300), s(0)), 0);
+        assert_eq!(period_share(3000, s(300), s(300)), 3000);
+        assert_eq!(period_share(3000, s(300), s(999)), 3000);
+        assert_eq!(period_share(3000, s(0), s(0)), 3000);
+    }
+
+    #[test]
+    fn summary_after_reset_counts_only_the_time_after_it() {
+        let u = DataUsage::new();
+        u.record_ant_summary(1000, 2000);
+        std::thread::sleep(Duration::from_millis(300));
+        u.reset();
+        std::thread::sleep(Duration::from_millis(100));
+        // 4000 / 8000 more since the last summary, a quarter of that
+        // time after the reset.
+        u.record_ant_summary(5000, 10_000);
+        let tx = u.ant.tx.load(Ordering::Relaxed);
+        let rx = u.ant.rx.load(Ordering::Relaxed);
+        assert!(tx > 400 && tx < 2400, "tx {tx}");
+        assert!(rx > 800 && rx < 4800, "rx {rx}");
+        // The day bucket keeps everything, and the next summary is whole.
+        let day: u64 = u.days.lock().unwrap().values().map(|b| b.ant.json()["tx"].as_u64().unwrap()).sum();
+        assert_eq!(day, 5000);
+        u.record_ant_summary(6000, 11_000);
+        assert_eq!(u.ant.tx.load(Ordering::Relaxed), tx + 1000);
+    }
+
+    #[test]
+    fn first_summary_after_reset_is_split_too() {
+        let u = DataUsage::new();
+        std::thread::sleep(Duration::from_millis(300));
+        u.reset();
+        std::thread::sleep(Duration::from_millis(100));
+        u.record_ant_summary(4000, 8000);
+        let tx = u.ant.tx.load(Ordering::Relaxed);
+        assert!(tx > 400 && tx < 2400, "tx {tx}");
     }
 
     #[test]
