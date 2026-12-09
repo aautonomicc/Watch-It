@@ -118,6 +118,18 @@ pub mod attention {
         }
     }
 
+    /// Whether a step with this action is open anywhere in the stack.
+    /// Tests outside [TEST_GATE] (the no-device server tests) raise the
+    /// beacon for a moment too, so a test must ask about ITS action and
+    /// not about the innermost one.
+    #[cfg(test)]
+    pub(crate) fn is_open(action: &str) -> bool {
+        OPEN.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .iter()
+            .any(|(_, _, a)| *a == action)
+    }
+
     /// Mark the start of a step that waits on a human at the device.
     /// `action` is a stable machine word the app maps to copy:
     /// `sign-identity`, `confirm-address`, `sign-payment`,
@@ -2297,17 +2309,22 @@ mod device {
             assert!(await_device(Until::Present, &look, limit, tick).is_ok());
             assert_eq!(looks.get(), 1);
             // Shows up on the third look; the card is up meanwhile.
-            let seen = std::cell::Cell::new(None);
+            let seen = std::cell::Cell::new(false);
             let inner = bus_after(2);
             let look = || {
                 if looks.get() == 1 {
-                    seen.set(crate::trezor::attention::snapshot().2);
+                    seen.set(crate::trezor::attention::is_open("connect-device"));
                 }
                 inner()
             };
             assert!(await_device(Until::Present, &look, limit, tick).is_ok());
-            assert_eq!(seen.get(), Some("connect-device"));
-            assert!(!crate::trezor::attention::snapshot().0, "the card clears");
+            assert!(seen.get(), "the card is up while waiting");
+            // Ask about this wait's own card: another test running at the
+            // same moment may hold the beacon for an instant.
+            assert!(
+                !crate::trezor::attention::is_open("connect-device"),
+                "the card clears"
+            );
             // A replug needs a bus that is non-empty AND different.
             let before = vec!["a".to_string()];
             let stage = std::cell::Cell::new(0u32);
