@@ -629,6 +629,10 @@ its own inside W@tch, which removes a small constant stutter some
 machines showed. Up next counts down 5 seconds, and a title opened
 while the app is still connecting waits for the connection instead of
 reading "Offline".
+Alpha.134 moves My W@tch to x0x 0.65.0 (linked devices keep syncing
+with alpha.133, no re-pairing), merges a newer backup made by another
+device with the same 12 words before backing up, and adds a volume
+slider to the music players on desktop.
 
 Docs:
 
