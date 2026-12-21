@@ -1154,6 +1154,10 @@ mod imp {
                 .with_agent_key_path(dir.join("agent.key"))
                 .with_identity_dir(&dir)
                 .with_peer_cache_dir(dir.join("peers"))
+                // Keep the contact store (trust levels of linked devices)
+                // inside the link's own directory. The x0x default is
+                // ~/.x0x/contacts.json, shared by every agent of the user.
+                .with_contact_store_path(dir.join("contacts.json"))
                 .with_network_config(crate::x0x_tune::network_config())
                 .with_gossip_config(crate::x0x_tune::gossip_config("mywatch"))
                 .build()
@@ -1202,7 +1206,10 @@ mod imp {
             let device_name = running.config.device_name.clone();
             let secret_hex = running.config.secret_hex.clone();
             let restored = running.restored_from_snapshot;
+            let trust_agent = Arc::clone(&running.agent);
             tokio::spawn(async move {
+                let mut trusted: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
                 let mut seen: std::collections::HashMap<String, String> =
                     std::collections::HashMap::new();
                 let mut first_scan = restored;
@@ -1246,6 +1253,16 @@ mod imp {
                     for entry in entries {
                         if entry.key.starts_with(&own_key) {
                             continue;
+                        }
+                        if !entry.key.contains('/') && !trusted.contains(&entry.key) {
+                            trust_linked_device(
+                                &trust_agent,
+                                &secret_hex,
+                                &entry.key,
+                                &entry.value,
+                                &mut trusted,
+                            )
+                            .await;
                         }
                         if seen.get(&entry.key) != Some(&entry.content_hash) {
                             seen.insert(entry.key.clone(), entry.content_hash.clone());
@@ -1297,7 +1314,7 @@ mod imp {
                     let seq = v["seq"].as_u64().unwrap_or(0) as usize;
                     let path = shared.art_index.lock().unwrap().get(sha).cloned();
                     if let Err(e) = serve_art(&agent, &msg.sender, sha, seq, path).await {
-                        tracing::debug!("mywatch art: serve failed: {e}");
+                        tracing::warn!("mywatch art: serve failed: {e}");
                     }
                 }
             });
@@ -1427,6 +1444,44 @@ mod imp {
             return Err("invite code is damaged (wrong length or characters)".into());
         }
         Ok(hex_part.to_string())
+    }
+
+    /// Mark a linked device as a Trusted x0x contact.
+    ///
+    /// Since x0x 0.64 (the two-phase DM gate, #2470/#2496) a direct
+    /// message from an agent that is not a Trusted contact and has no
+    /// verified owner certificate is dropped inside x0x before any
+    /// subscriber sees it. W@tch devices have no owner identity, so
+    /// without this the artwork transfer between linked devices gets no
+    /// answer. The evidence is the device's own record in the link
+    /// store: it opens only under the link secret (the store key is the
+    /// AEAD's associated data), so only a holder of the invite can have
+    /// written it. Trust lives in the link's own contacts file and goes
+    /// with it on unlink.
+    async fn trust_linked_device(
+        agent: &x0x::Agent,
+        secret_hex: &str,
+        key: &str,
+        value: &[u8],
+        trusted: &mut std::collections::HashSet<String>,
+    ) {
+        let mut id = [0u8; 32];
+        if hex::decode_to_slice(key, &mut id).is_err() {
+            return;
+        }
+        if open_value(secret_hex, key, value).is_none() {
+            return;
+        }
+        let id = x0x::identity::AgentId(id);
+        let mut contacts = agent.contacts().write().await;
+        let already = contacts
+            .get(&id)
+            .is_some_and(|c| c.trust_level == x0x::contacts::TrustLevel::Trusted);
+        if !already {
+            contacts.set_trust(&id, x0x::contacts::TrustLevel::Trusted);
+            tracing::info!("mywatch: linked device {} marked trusted", &key[..8]);
+        }
+        trusted.insert(key.to_string());
     }
 
     /// Membership tag for an artwork request: proves the requester holds
@@ -1628,6 +1683,7 @@ mod imp {
             .with_agent_key_path(dir.join("agent.key"))
             .with_identity_dir(dir)
             .with_peer_cache_dir(dir.join("peers"))
+            .with_contact_store_path(dir.join("contacts.json"))
             .with_network_config(crate::x0x_tune::network_config())
             .build()
             .await

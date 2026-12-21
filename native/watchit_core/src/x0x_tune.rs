@@ -136,11 +136,35 @@ pub(crate) fn network_config() -> x0x::network::NetworkConfig {
     if serve {
         tracing::info!("x0x relay serving ON by env");
     }
-    x0x::network::NetworkConfig {
+    let mut cfg = x0x::network::NetworkConfig {
         relay_service_enabled: serve,
         max_upload_mbps: Some(max_upload_mbps()),
         ..Default::default()
+    };
+    // Field/test knobs for x0x's connection pool (library defaults: 32
+    // connections, 3 peers per IP address). Unset = library default.
+    if let Some(n) = env_u32("WATCHIT_X0X_MAX_CONNECTIONS") {
+        tracing::info!("x0x max connections {n} by env");
+        cfg.max_connections = n;
     }
+    if let Some(n) = env_u32("WATCHIT_X0X_MAX_PEERS_PER_IP") {
+        tracing::info!("x0x max peers per IP {n} by env");
+        cfg.max_peers_per_ip = n;
+    }
+    cfg
+}
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "android"
+))]
+fn env_u32(name: &str) -> Option<u32> {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| *n > 0)
 }
 
 /// Upload cap for the My W@tch agents, in megabits per second.

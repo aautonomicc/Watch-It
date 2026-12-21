@@ -204,8 +204,18 @@ tracing-android = "0.2"
 # ant-quic 0.34.0, saorsa-gossip 0.7.4. Synced both ways with 0.50.1
 # (alpha.131) and 0.48.1 devservers on one host (2026-11-30), so
 # kLinkEpoch was not bumped.
+# 0.65.0 (2026-12-21, GIT TAG: crates.io publishing is paused upstream
+# since 0.62, #2365 — change back to a plain crates.io version when it
+# resumes): ant-quic 0.37.4, saorsa-gossip 0.7.12, own fips204 0.5.1
+# (RUSTSEC-2026-0682; `cargo update -p saorsa-pqc` moved the other
+# path). The DM gate of 0.64 (#2470/#2496) drops direct messages from
+# an agent that is not a Trusted contact, also for library subscribers,
+# so mywatch.rs marks every linked device Trusted from its sealed device
+# record and keeps contacts.json in the link directory. Synced and
+# moved artwork both ways with a 0.57.0 devserver on one host
+# (2026-12-21), so kLinkEpoch was not bumped.
 # Pin a release, never git main.
-x0x = "0.57.0"
+x0x = { git = "https://github.com/saorsa-labs/x0x", tag = "v0.65.0" }
 # CancellationToken for the mywatch heartbeat/watch task (already in the
 # x0x tree, so free on desktop).
 tokio-util = "0.7"
