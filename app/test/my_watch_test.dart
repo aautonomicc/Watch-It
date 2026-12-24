@@ -11,7 +11,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:watchit/db/app_database.dart';
 import 'package:watchit/models/media_list.dart';
-import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:watchit/screens/my_watch_screen.dart';
 import 'package:watchit/services/library_store.dart';

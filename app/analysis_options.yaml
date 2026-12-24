@@ -14,6 +14,14 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+  errors:
+    # Flutter 3.50 marks all of package:flutter/material.dart deprecated in
+    # favour of the separate material_ui package. W@tch stays on the SDK's
+    # Material for now (the vendored media_kit_video controls and other
+    # plugins use it too; two Material packages in one tree would not share
+    # a Theme). This switches off every deprecated_member_use notice, so
+    # remove the line now and then to see what else is deprecated.
+    deprecated_member_use: ignore
 include: package:flutter_lints/flutter.yaml
 
 linter:

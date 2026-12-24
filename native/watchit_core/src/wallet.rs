@@ -432,12 +432,18 @@ impl WalletStore {
 /// runs the backup ceremony and imports the phrase on confirm.
 pub fn generate() -> Result<(String, String, String), String> {
     use alloy_signer_local::coins_bip39::{English, Mnemonic};
-    let mnemonic: Mnemonic<English> = Mnemonic::new_with_count(&mut rand::thread_rng(), 12)
-        .map_err(|e| format!("mnemonic generation failed: {e}"))?;
+    use rand::RngCore;
+    // 128 bits from the OS-seeded CSPRNG = 12 words. Drawn here and handed
+    // over as entropy so the rand crate version coins-bip39 uses inside
+    // (it changed in 0.14) does not matter; the array is wiped by the
+    // conversion.
+    let mut entropy = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut entropy);
+    let mnemonic: Mnemonic<English> = Mnemonic::new_from_entropy(entropy.into());
     let phrase = mnemonic.to_phrase();
     let key = key_from_mnemonic(&phrase)?;
     let address = address_of(&key)?;
-    Ok((phrase, key, address))
+    Ok((phrase.to_string(), key, address))
 }
 
 /// Derive the EVM private key from a BIP-39 phrase at m/44'/60'/0'/0/0 —

@@ -51,8 +51,9 @@ cc = "1"
 # them), the client refuses chunks that start with a recognisable file
 # header before quoting (everything W@tch stores is ciphertext), merkle
 # candidate requests capped at 32 in flight, typed Error::InsufficientFunds,
-# PartialUpload gains `cause`. No source change was needed.
-ant-core = "=0.16.0"
+# PartialUpload gains `cause`. No source change was needed. 0.17.0 (2026-12-24)
+# only moves `ant update` to release manifests; nothing on our paths changed.
+ant-core = "=0.17.0"
 self_encryption = "0.36"
 # batch.rs implements ant-core's UploadAdapter trait (the pooled-payment
 # upload driver), which is declared with async_trait — implementors need
