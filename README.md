@@ -633,6 +633,9 @@ Alpha.134 moves My W@tch to x0x 0.65.0 (linked devices keep syncing
 with alpha.133, no re-pairing), merges a newer backup made by another
 device with the same 12 words before backing up, and adds a volume
 slider to the music players on desktop.
+Alpha.135 is a dependency update with no feature changes: x0x 0.67.2,
+ant-core 0.17.0, Flutter 3.50.4 and current Rust and Dart packages
+(linked devices keep syncing with alpha.134, no re-pairing).
 
 Docs:
 

@@ -6,9 +6,9 @@ private Upload and My W@tch stay. Channel mentions in the release
 history below are historical; the Channels section itself is collapsed
 to a dated note.
 
-**Status (2026-12-21):** latest release is **v0.1.0-alpha.134**
+**Status (2026-12-24):** latest release is **v0.1.0-alpha.135**
 ([GitHub Releases](https://github.com/aautonomicc/Watch-It/releases);
-alpha.123–.134 are summarised in the README's Status section, and the
+alpha.123–.135 are summarised in the README's Status section, and the
 paragraph below covers the releases up to alpha.122) —
 a release ships **four artifacts**: a signed APK (dual-ABI
 armeabi-v7a + arm64-v8a since alpha.98, so Fire TV Sticks and other
