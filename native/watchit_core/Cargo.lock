@@ -3468,9 +3468,9 @@ dependencies = [
 
 [[package]]
 name = "fips204"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b675bfcea7ac5503b568793bca3738d270e360390be5627b3798e1b31ce17a9"
+checksum = "686fa7143ab7926c3e84a2bbe09714e91c21712da1ad03797faf7d5c6ce5e16f"
 dependencies = [
  "rand_core 0.6.4",
  "sha3 0.10.9",
@@ -4200,7 +4200,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.57.0",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -7625,7 +7625,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
@@ -9181,8 +9181,9 @@ dependencies = [
 
 [[package]]
 name = "x0x"
-version = "0.65.0"
-source = "git+https://github.com/saorsa-labs/x0x?tag=v0.65.0#641ebf4c0c754fe8f8a0aad0a0f5aedde7ded65c"
+version = "0.67.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f940b59d0a66b707f9d493a65ed29d802c86d687f3ed74c1e29a7c49b3d7745"
 dependencies = [
  "ant-quic",
  "anyhow",
@@ -9257,8 +9258,9 @@ dependencies = [
 
 [[package]]
 name = "x0x-api"
-version = "0.65.0"
-source = "git+https://github.com/saorsa-labs/x0x?tag=v0.65.0#641ebf4c0c754fe8f8a0aad0a0f5aedde7ded65c"
+version = "0.67.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "58ea5039ac024aa628baf0f1d9894cc039f6b7c68f4fed282479256f3dd65faf"
 dependencies = [
  "hex",
  "serde",
@@ -9270,8 +9272,9 @@ dependencies = [
 
 [[package]]
 name = "x0x-client"
-version = "0.65.0"
-source = "git+https://github.com/saorsa-labs/x0x?tag=v0.65.0#641ebf4c0c754fe8f8a0aad0a0f5aedde7ded65c"
+version = "0.67.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de8ff9796c2d4cb328442b3201c879b7bbf49327ff1b964f4948e3c365553baf"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -9285,16 +9288,18 @@ dependencies = [
 
 [[package]]
 name = "x0x-gui"
-version = "0.65.0"
-source = "git+https://github.com/saorsa-labs/x0x?tag=v0.65.0#641ebf4c0c754fe8f8a0aad0a0f5aedde7ded65c"
+version = "0.67.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f293ad0324cb73e41eda28a86b6b054ef95f8862cd4333926ac0f55a696b5e7"
 dependencies = [
  "x0x-api",
 ]
 
 [[package]]
 name = "x0x-identity"
-version = "0.65.0"
-source = "git+https://github.com/saorsa-labs/x0x?tag=v0.65.0#641ebf4c0c754fe8f8a0aad0a0f5aedde7ded65c"
+version = "0.67.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf594e32a3fbd2b401c0e038f307abb31f2bcc47eea53f0fe2b10d82529d2388"
 dependencies = [
  "ant-quic",
  "base64 0.22.1",
@@ -9317,8 +9322,9 @@ dependencies = [
 
 [[package]]
 name = "x0x-release"
-version = "0.65.0"
-source = "git+https://github.com/saorsa-labs/x0x?tag=v0.65.0#641ebf4c0c754fe8f8a0aad0a0f5aedde7ded65c"
+version = "0.67.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b5002c252fadbfce1b422b74f4182f19139ef045093c785cdeeefe19555b3f38"
 dependencies = [
  "anyhow",
  "hex",
