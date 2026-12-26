@@ -1721,9 +1721,9 @@ checksum = "ba73fde82d895a41b0f864a3657264424d9804474e343edc5ca2a4a804218736"
 
 [[package]]
 name = "async-trait"
-version = "0.1.92"
+version = "0.1.95"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82f6aeea286b8eb4dd3431a1be1b59d290ace00f5bfd8e2a159bc2a05e2c1667"
+checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2232,9 +2232,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.15.0"
+version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
+checksum = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -4855,9 +4855,9 @@ dependencies = [
 
 [[package]]
 name = "keyring-core"
-version = "1.1.0"
+version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "281c851dbae0de36d405299dd463126df4826dc32665c1314e931696b8cdee77"
+checksum = "b62474079ee378452204a211fd13a2ba8fe769f6e57505bdf6265cc60aa951a2"
 dependencies = [
  "log",
 ]
@@ -5846,9 +5846,9 @@ dependencies = [
 
 [[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.112"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "98498feb02bb59e43915480cf71e8e2f2fa2e787c29705f563aab7b4a7916263"
 dependencies = [
  "unicode-ident",
 ]
@@ -9505,9 +9505,9 @@ dependencies = [
 
 [[package]]
 name = "x0x"
-version = "0.67.2"
+version = "0.69.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f940b59d0a66b707f9d493a65ed29d802c86d687f3ed74c1e29a7c49b3d7745"
+checksum = "6c2b048df5f3ee8a7e30411d0de3cafcbd40f6aeb5484fcfd5dcd5375a6553ec"
 dependencies = [
  "ant-quic",
  "anyhow",
@@ -9582,9 +9582,9 @@ dependencies = [
 
 [[package]]
 name = "x0x-api"
-version = "0.67.2"
+version = "0.69.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "58ea5039ac024aa628baf0f1d9894cc039f6b7c68f4fed282479256f3dd65faf"
+checksum = "5e964878703f3932d54d9a2004a2f7956db49eee56273d140ba5f6a3d6db64f6"
 dependencies = [
  "hex",
  "serde",
@@ -9596,15 +9596,17 @@ dependencies = [
 
 [[package]]
 name = "x0x-client"
-version = "0.67.2"
+version = "0.69.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de8ff9796c2d4cb328442b3201c879b7bbf49327ff1b964f4948e3c365553baf"
+checksum = "af8b83cceffd1eceb0c5b9731106106850be53a4fd36b80b25d9746d3e943b9b"
 dependencies = [
  "anyhow",
+ "bytes",
  "dirs 5.0.1",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "tokio",
  "tracing",
  "x0x-api",
  "x0x-identity",
@@ -9612,18 +9614,18 @@ dependencies = [
 
 [[package]]
 name = "x0x-gui"
-version = "0.67.2"
+version = "0.69.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f293ad0324cb73e41eda28a86b6b054ef95f8862cd4333926ac0f55a696b5e7"
+checksum = "e7d9c795582f3be209b0c615081092bad0e58c61444736b84dbf74f1d56fa4a6"
 dependencies = [
  "x0x-api",
 ]
 
 [[package]]
 name = "x0x-identity"
-version = "0.67.2"
+version = "0.69.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf594e32a3fbd2b401c0e038f307abb31f2bcc47eea53f0fe2b10d82529d2388"
+checksum = "a61d4bf3fc96be5294abfa5e357f95722951b2c49bc4cde7f1e06420e47d959c"
 dependencies = [
  "ant-quic",
  "base64 0.22.1",
@@ -9646,9 +9648,9 @@ dependencies = [
 
 [[package]]
 name = "x0x-release"
-version = "0.67.2"
+version = "0.69.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5002c252fadbfce1b422b74f4182f19139ef045093c785cdeeefe19555b3f38"
+checksum = "d554b308462d498b8c3e8359f790cf68aee4150986ea14221844afeb5836d957"
 dependencies = [
  "anyhow",
  "hex",

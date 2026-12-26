@@ -221,8 +221,15 @@ tracing-android = "0.2"
 # unchanged. No source change. Synced and moved artwork both ways with
 # 0.65.0 (alpha.134) and 0.57.0 devservers on one host (2026-12-24), so
 # kLinkEpoch was not bumped.
+# 0.69.0 (2026-12-26; 0.68.0 skipped): 0.68's bandwidth bundle (#2871:
+# presence beacons 60 s, learned revocations not re-flooded, Space cards
+# hourly, snapshot refill 300 s, digest extensions one per 60 s) and
+# 0.69's direct messages accepted without trust or a user.key
+# (#2877/#2882; the Trusted marking in mywatch.rs is kept, it is still
+# what lets a 0.65-0.67 device accept our messages). ant-quic 0.37.4 and
+# saorsa-gossip 0.7.12 unchanged.
 # Pin a release, never git main.
-x0x = "0.67.2"
+x0x = "0.69.0"
 # CancellationToken for the mywatch heartbeat/watch task (already in the
 # x0x tree, so free on desktop).
 tokio-util = "0.7"
