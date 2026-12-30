@@ -884,8 +884,19 @@ class BatchUploadSession extends MatchReviewSession {
     final wallet = balances;
     if (total == null || wallet == null || total == BigInt.zero) return null;
     if (wallet.ethWei == BigInt.zero) return 'gas';
-    if (wallet.antAtto < total) return 'ant';
+    if (wallet.antAtto < fundsNeededAtto!) return 'ant';
     return null;
+  }
+
+  /// What the wallet should HOLD for the payment to go through: half as
+  /// much again as the estimate. A pooled payment is checked against
+  /// the dearest of its candidate quote pools before it is signed, which
+  /// measured about 1.5x the per-chunk estimate (2026-12-30: 61.5 ANT
+  /// needed against 40.5 estimated for 256 chunks). What is actually
+  /// spent is usually nearer the estimate.
+  BigInt? get fundsNeededAtto {
+    final total = estimatedTotalAtto;
+    return total == null ? null : total * BigInt.from(3) ~/ BigInt.from(2);
   }
 
   /// Payment transactions the pooled batch is expected to need: one per
@@ -996,6 +1007,28 @@ class BatchUploadSession extends MatchReviewSession {
   static bool isTrezorRefusal(String? error) =>
       error != null && error.contains('Trezor');
 
+  /// Did this job stop because the wallet cannot pay? Running it again
+  /// by itself (minutes of encrypting and quoting) would stop at the
+  /// same place; the done page says how much is needed instead.
+  @visibleForTesting
+  static bool isFundsFailure(String? error) =>
+      error != null && error.toLowerCase().contains('insufficient');
+
+  /// The distinct reasons this run's failed files carry, most common
+  /// first — a pooled batch usually fails for one reason shared by all.
+  List<String> get failureReasons {
+    final counts = <String, int>{};
+    for (final e in entries) {
+      final error = e.error;
+      if (e.status == 'failed' && error != null && error.isNotEmpty) {
+        counts[error] = (counts[error] ?? 0) + 1;
+      }
+    }
+    final reasons = counts.keys.toList()
+      ..sort((a, b) => counts[b]!.compareTo(counts[a]!));
+    return reasons;
+  }
+
   Future<void> _upload(List<_UploadTask> tasks) async {
     final m = manifest!;
     await _liftAutoPause();
@@ -1027,19 +1060,30 @@ class BatchUploadSession extends MatchReviewSession {
           // A retry after an upload failure reuses the finished encode.
           var temp = task.tempPath;
           if (temp == null || !File(temp).existsSync()) {
-            encodesDir.createSync(recursive: true);
             temp = p.join(encodesDir.path, name);
-            await _ffmpeg!.encode(
-              input: entry.source,
-              output: temp,
-              tier: item.tier,
-              probe: item.source.probe,
-              onProgress: (fraction) {
-                encodeFraction = fraction;
-                notifyListeners();
-              },
-            );
-            if (_aborted) return;
+            // A finished encode left by an earlier failed run of this
+            // batch is reused: encoding again costs the time again, and
+            // a re-encode that differed by a byte would not match what
+            // that run already paid for. An encode is only ever moved
+            // to this name once ffmpeg has finished it.
+            if (!File(temp).existsSync()) {
+              final partialDir =
+                  Directory(p.join(encodesDir.path, 'partial'))
+                    ..createSync(recursive: true);
+              final partial = p.join(partialDir.path, name);
+              await _ffmpeg!.encode(
+                input: entry.source,
+                output: partial,
+                tier: item.tier,
+                probe: item.source.probe,
+                onProgress: (fraction) {
+                  encodeFraction = fraction;
+                  notifyListeners();
+                },
+              );
+              if (_aborted) return;
+              File(partial).renameSync(temp);
+            }
             task.tempPath = temp;
           }
           encodeFraction = null;
@@ -1072,7 +1116,9 @@ class BatchUploadSession extends MatchReviewSession {
     final retries =
         staged.where((t) => t.entry.status == 'failed').toList();
     if (retries.isNotEmpty &&
-        !retries.every((t) => isTrezorRefusal(t.entry.error))) {
+        !retries.every((t) =>
+            isTrezorRefusal(t.entry.error) ||
+            isFundsFailure(t.entry.error))) {
       for (final t in retries) {
         t.entry.status = 'ready';
       }
@@ -1086,8 +1132,17 @@ class BatchUploadSession extends MatchReviewSession {
     currentUploadName = null;
     batchJob = null;
     encodeFraction = null;
+    // Finished encodes are kept while anything failed: the retry (from
+    // the done page, or a later Continue) uploads the same bytes instead
+    // of encoding everything again. Uploaded files delete their own.
     try {
-      if (encodesDir.existsSync()) encodesDir.deleteSync(recursive: true);
+      final anyFailed = staged.any((t) => t.entry.status == 'failed');
+      final partial = Directory(p.join(encodesDir.path, 'partial'));
+      if (!anyFailed) {
+        if (encodesDir.existsSync()) encodesDir.deleteSync(recursive: true);
+      } else if (partial.existsSync()) {
+        partial.deleteSync(recursive: true);
+      }
     } catch (_) {}
     stage = BatchStage.done;
     m.save();

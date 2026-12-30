@@ -16,6 +16,7 @@ import '../services/library_store.dart';
 import '../services/publish_plan.dart' as plan;
 import '../services/publish_api.dart';
 import '../theme/tokens.dart';
+import '../widgets/copyable_error.dart';
 import '../widgets/match_review_cards.dart';
 import 'publish_screen.dart'
     show isDesktopPlatform, isUploadPlatform, pickTargetLists;
@@ -1090,9 +1091,14 @@ class _BatchUploadScreenState extends State<BatchUploadScreen> {
                       'a little ETH to the wallet, then check again.'
                   : 'The wallet holds ${formatUnits(balances.antAtto)} ANT '
                       'but this upload is estimated at '
-                      '≈${formatUnits(total)} ANT. Add ANT to the wallet, '
-                      'then check again. Files already on the network cost '
-                      'nothing, so the real cost can be lower.',
+                      '≈${formatUnits(total)} ANT, and the payment is only '
+                      'accepted when the wallet holds about '
+                      '${formatUnits(_session.fundsNeededAtto ?? total)} '
+                      'ANT (it is checked against the dearest quotes; '
+                      'what is spent is usually nearer the estimate). Add '
+                      'ANT to the wallet, then check again. Files already '
+                      'on the network cost nothing, so the real cost can '
+                      'be lower.',
               style: TextStyle(color: t.rust, fontSize: 13, height: 1.4),
             ),
           ),
@@ -1471,6 +1477,23 @@ class _BatchUploadScreenState extends State<BatchUploadScreen> {
       ),
       const SizedBox(height: 12),
       ..._entryTiles(t),
+      // Why the failed files failed — without it a batch that stops at
+      // the payment just reads "N failed".
+      for (final reason in _session.failureReasons.take(3)) ...[
+        const SizedBox(height: 10),
+        if (fundsHintFor(reason) != null) ...[
+          // A big batch pays in parts (one per ~1 GB), so an earlier
+          // part may already be paid when a later one runs short.
+          Text(
+              fundsHintFor(reason)!.replaceFirst(
+                  'Nothing was spent.',
+                  'That is for one payment (about 1 GB of files); anything '
+                      'already paid for is remembered and never paid twice.'),
+              style: TextStyle(color: t.bone, fontSize: 13, height: 1.4)),
+          const SizedBox(height: 4),
+        ],
+        CopyableErrorText(reason),
+      ],
       const SizedBox(height: 12),
       if (_session.bundlePath != null)
         Text(

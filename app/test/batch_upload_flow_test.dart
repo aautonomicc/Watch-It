@@ -478,6 +478,98 @@ void main() {
     expect(session.uploadedCount, 1);
   });
 
+  test('a batch that stops at the payment for lack of funds is not run '
+      'again by itself, says why, and keeps its finished encodes so the '
+      'retry uploads the same bytes without encoding again', () async {
+    fake.wallet = {'configured': true, 'address': '0xabc', 'storage': 'file'};
+    final vid = mediaFile('show-tape.mkv', 64);
+    final addr1 = 'a1' * 32, addr2 = 'b2' * 32;
+    fake.uploadResults = [
+      for (final a in [addr1, addr2])
+        {'address': a, 'size': 32, 'chunks': 3,
+            'cost_atto': '1000', 'gas_wei': '1'},
+    ];
+    fake.datamaps[addr1] = [1, 1];
+    fake.datamaps[addr2] = [2, 2];
+    const reason = 'batch upload failed: payment error: Insufficient tokens '
+        'to pay for quotes. Have: 0 atto, need: 61529667000000000000 atto';
+    fake.batchFailures['Show Tape (1999) [720p].mp4'] = reason;
+    fake.batchFailures['Show Tape (1999) [480p].mp4'] = reason;
+    addTearDown(fake.batchFailures.clear);
+
+    final session = BatchUploadSession.instance;
+    session.probeOverride = (path) async => null;
+    session.matchOverride = scriptedMatcher({
+      'show-tape.mkv': cli.MatchOutcome(
+        type: 'video',
+        name: 'Show Tape (1999).mkv',
+        ids: {'imdb': 'tt0000001'},
+        method: 'tags',
+        confidence: 'high',
+      ),
+    });
+    final ffmpeg = _FakeFfmpeg({
+      'show-tape.mkv': const MediaProbe(
+        hasVideo: true,
+        width: 1280,
+        height: 720,
+        videoCodec: 'hevc',
+        pixelFormat: 'yuv420p10le',
+        hasAudio: true,
+        audioCodec: 'eac3',
+        container: 'matroska,webm',
+        durationSeconds: 60,
+      ),
+    });
+    final work = dirIn('work-funds-keep');
+    await session.startPrepare(
+      api: api(),
+      paths: [vid.path],
+      listName: 'Tapes',
+      workDir: work,
+      configDir: dirIn('config-funds-keep'),
+      ffmpeg: ffmpeg,
+    );
+    while (session.stage == BatchStage.preparing || session.tiers.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    await session.startUpload();
+    while (session.stage != BatchStage.done) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(session.failedCount, 2);
+    expect(fake.batchUploadPosts, hasLength(1),
+        reason: 'no automatic second batch when the wallet is short');
+    expect(session.failureReasons, [reason]);
+    expect(ffmpeg.encodes, hasLength(2));
+    final encodes = Directory('${work.path}/encodes');
+    expect(File('${encodes.path}/Show Tape (1999) [720p].mp4').existsSync(),
+        isTrue);
+    expect(File('${encodes.path}/Show Tape (1999) [480p].mp4').existsSync(),
+        isTrue);
+    expect(Directory('${encodes.path}/partial').existsSync(), isFalse);
+
+    // Topped up: Retry uploads the kept encodes — nothing is encoded
+    // again — and the working copies go once everything is up.
+    fake.batchFailures.clear();
+    session.retryFailed();
+    while (session.stage != BatchStage.done) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(ffmpeg.encodes, hasLength(2));
+    expect(session.failedCount, 0);
+    expect(session.uploadedCount, 2);
+    expect(encodes.existsSync(), isFalse);
+  });
+
+  test('isFundsFailure picks out a wallet that cannot pay', () {
+    expect(BatchUploadSession.isFundsFailure('Insufficient tokens to pay'),
+        isTrue);
+    expect(BatchUploadSession.isFundsFailure('close group store failed'),
+        isFalse);
+    expect(BatchUploadSession.isFundsFailure(null), isFalse);
+  });
+
   test('isTrezorRefusal sorts device refusals from network failures', () {
     expect(
         BatchUploadSession.isTrezorRefusal(
